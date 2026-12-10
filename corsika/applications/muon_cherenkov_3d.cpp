@@ -35,6 +35,7 @@
 #include <corsika/modules/writers/SubWriter.hpp>
 #include <corsika/output/OutputManager.hpp>
 
+#include <corsika/media/AtmosphereTable.hpp>
 #include <corsika/media/CORSIKA7Atmospheres.hpp>
 #include <corsika/media/Environment.hpp>
 #include <corsika/media/magnetic/GeomagneticModel.hpp>
@@ -103,6 +104,7 @@
 #include <string>
 #include <optional>
 #include <set>
+#include <vector>
 
 // Eventio format support for Cherenkov data
 namespace eventio_writer {
@@ -220,25 +222,43 @@ namespace eventio_writer {
     }
   }
 
-  // PhotonBunch structure matching CHASM format
+  // PhotonBunch structure matching CHASM format.
+  //
+  // `time` is carried as a double and holds the ABSOLUTE arrival time (ns since the
+  // primary's injection, i.e. ~3.9e5 ns for a 120 km injection height).  The CHASM
+  // record itself only has a 32-bit float for it, so storing the absolute value
+  // quantises every bunch onto the float32 grid there (ULP = 0.03125 ns at 3.9e5 ns)
+  // and collapses a whole event onto a few dozen distinct times.  The value is
+  // therefore narrowed to float32 only in write_photon_bunch(), AFTER the per-event
+  // reference in the ArrayOffsets block has been subtracted -- the convention CORSIKA 7
+  // uses (small bunch time + one large `time_offset` per event).
   struct PhotonBunch {
     float x;              // impact x (cm)
     float y;              // impact y (cm)
     float cx;             // direction cosine x
     float cy;             // direction cosine y
-    float time;           // arrival time
+    double time;          // absolute arrival time (ns); float32 on write, relative
     float zem;            // emission height (cm)
     float n_photons;      // number of photons
     float wavelength;     // wavelength (nm)
   };
 
-  // Write a single photon bunch
-  inline void write_photon_bunch(std::ofstream& file, const PhotonBunch& bunch) {
+  // Write a single photon bunch.
+  //
+  // @param timeOffsetNs  per-event reference time written into the ArrayOffsets block.
+  //                      The stored bunch time is `bunch.time - timeOffsetNs`, i.e.
+  //                      O(ns) instead of O(1e5 ns), which keeps ~5.5 decades more of
+  //                      the float32 mantissa (ULP 4.8e-7 ns at 4 ns versus 0.03125 ns
+  //                      at 3.9e5 ns).  Consumers that follow the CHASM / CORSIKA 7
+  //                      convention add `time_offset` back to recover the absolute
+  //                      arrival time.
+  inline void write_photon_bunch(std::ofstream& file, const PhotonBunch& bunch,
+                                 double timeOffsetNs = 0.0) {
     write_float32(file, bunch.x);
     write_float32(file, bunch.y);
     write_float32(file, bunch.cx);
     write_float32(file, bunch.cy);
-    write_float32(file, bunch.time);
+    write_float32(file, static_cast<float>(bunch.time - timeOffsetNs));
     write_float32(file, bunch.zem);
     write_float32(file, bunch.n_photons);
     write_float32(file, bunch.wavelength);
@@ -372,7 +392,11 @@ namespace eventio_writer {
   public:
     CherenkovEventioWriter(const std::string& fname) : filename(fname) {}
 
-    void add_photon(float x, float y, float cx, float cy, float time, 
+    /// @param time  absolute arrival time (ns since primary injection).  Kept in double
+    ///              here; write() subtracts the per-event reference time and only then
+    ///              narrows the value to the float32 bunch field (see
+    ///              write_photon_bunch()).
+    void add_photon(float x, float y, float cx, float cy, double time,
                    float zem, float n_photons, float wavelength) {
       PhotonBunch bunch{x, y, cx, cy, time, zem, n_photons, wavelength};
       event.bunches.push_back(bunch);
@@ -394,6 +418,24 @@ namespace eventio_writer {
       std::ofstream file(filename, std::ios::binary);
       if (!file) {
         throw std::runtime_error("Cannot open eventio file: " + filename);
+      }
+
+      // Reference time for the float32 bunch times (see write_photon_bunch()).
+      // The bunch `time` field is a 32-bit float, so the ABSOLUTE arrival time
+      // (~3.9e5 ns for a 120 km injection height) would be quantised to the float32
+      // ULP there, 0.03125 ns, collapsing a whole event onto a few dozen values.
+      // CORSIKA 7 keeps the bunch time small and stores the large number once per
+      // event in ArrayOffsets.time_offset; we do the same, using the smallest
+      // recorded arrival time, floored to a whole nanosecond so that the offset is
+      // exactly representable in float32 (integers up to 2^24 are).
+      double timeOffsetNs = 0.0;
+      if (!event.bunches.empty()) {
+        double tMin = std::numeric_limits<double>::max();
+        for (const auto& b : event.bunches) {
+          if (b.time < tMin) tMin = b.time;
+        }
+        double const candidate = std::floor(tMin);
+        if (std::abs(candidate) < 16777216.0) timeOffsetNs = candidate;
       }
 
       // Write RunHeader (CORSIKA 7 format)
@@ -418,7 +460,10 @@ namespace eventio_writer {
         const uint32_t content_size = 4 + 4 + n_arrays * 4 + n_arrays * 4;  // 16 bytes
         write_toplevel_header(file, IACTType::ArrayOffsets, /*id=*/0, content_size);
         write_int32(file, n_arrays);
-        write_float32(file, 0.0f);  // time_offset
+        // time_offset: reference subtracted from every bunch time, so that the float32
+        // bunch time stays small and keeps its resolution.  The absolute arrival time of
+        // a bunch is `time_offset + bunch.time` (CHASM / CORSIKA 7 convention).
+        write_float32(file, static_cast<float>(timeOffsetNs));
         write_float32(file, 0.0f);  // x offset for array 0
         write_float32(file, 0.0f);  // y offset for array 0
       }
@@ -452,9 +497,10 @@ namespace eventio_writer {
           write_float32(file, total_photons);
           write_int32(file, static_cast<uint32_t>(n_bunches));
 
-          // Write all photon bunches (8 floats each)
+          // Write all photon bunches (8 floats each), each time relative to
+          // `timeOffsetNs` so the float32 field keeps its resolution.
           for (const auto& bunch : event.bunches) {
-            write_photon_bunch(file, bunch);
+            write_photon_bunch(file, bunch, timeOffsetNs);
           }
         } else {
           // Empty TelescopeData (no sub-objects, content_size=0)
@@ -1020,8 +1066,8 @@ int main(int argc, char** argv) {
       ->group("Misc.");
   app.add_option("-M,--hadronModel", "High-energy hadronic interaction model")
       ->default_val("SIBYLL-2.3d")
-      ->check(CLI::IsMember(
-          {"SIBYLL-2.3d", "QGSJet-II.04", "QGSJet-III", "EPOS-LHC-R", "Pythia8"}))
+      ->check(CLI::IsMember({"SIBYLL-2.3d", "SIBYLL-2.3e", "QGSJet-II.04", "QGSJet-III",
+                             "EPOS-LHC-R", "Pythia8"}))
       ->group("Misc.");
   app.add_option("-T,--hadronModelTransitionEnergy",
                  "Transition between high-/low-energy hadronic interaction "
@@ -1086,13 +1132,21 @@ int main(int argc, char** argv) {
       ->default_val(-1.0)
       ->group("Misc.");
   app.add_option("--atmosphere-file",
-                 "Path to atmospheric model file (columns: Alt[km], rho, thick, n-1)")
+                 "Path to the atmospheric model table used for BOTH the air density "
+                 "(particle transport) and the refractive index (Cherenkov photon "
+                 "propagation). Columns: Alt[km], rho[g/cm^3], thick[g/cm^2], n-1")
       ->default_val("/uufs/chpc.utah.edu/common/home/u1520754/corsika/modules/data/CHERENKOV/atmosphere/atmprof9.dat")
       ->group("Misc.");
   bool disable_dispersion = false;
   app.add_flag("--disable-dispersion", disable_dispersion,
                "Disable wavelength-dependent group-velocity dispersion for benchmarking")
       ->group("Misc.");
+  std::vector<double> cherenkov_wavelength_range{300.0, 900.0};
+  app.add_option("--cherenkov-wavelength-range", cherenkov_wavelength_range,
+                 "Cherenkov photon wavelength range in nm: MIN MAX")
+      ->expected(2)
+      ->check(CLI::PositiveNumber)
+      ->group("Cherenkov");
   bool enable_curvature = false;
   app.add_flag("--enable-curvature", enable_curvature,
                "Enable curved photon path correction for large zenith angles (>60°)")
@@ -1138,28 +1192,57 @@ int main(int argc, char** argv) {
       ->default_val(20000.0)
       ->check(CLI::NonNegativeNumber)
       ->group("Cherenkov");
-  double tracer_atol_pos_m = 1.0e-3;
+  double tracer_atol_pos_m = 1.0e-9;
   app.add_option("--cherenkov-tracer-atol-pos", tracer_atol_pos_m,
                  "Absolute position tolerance per component [m] for the dopri5 error "
-                 "control (validated at 1 mm; the benchmark's max impact error against "
-                 "a converged reference is 0.12 mm at this setting).")
-      ->default_val(1.0e-3)
-      ->check(CLI::PositiveNumber)
-      ->group("Cherenkov");
-  double tracer_atol_dir = 1.0e-9;
-  app.add_option("--cherenkov-tracer-atol-dir", tracer_atol_dir,
-                 "Absolute direction-cosine tolerance for the dopri5 error control.")
+                 "control. Default 1e-9 is the step-4 qualified setting: every golden ray "
+                 "lands within 1.33 mm of the converged referee, where the old 1e-3 left "
+                 "10 of 19 hits between 3.4 mm and 57.8 mm.")
       ->default_val(1.0e-9)
       ->check(CLI::PositiveNumber)
       ->group("Cherenkov");
-  double tracer_atol_opt_m = 1.0e-4;
+  double tracer_atol_dir = 1.0e-15;
+  app.add_option("--cherenkov-tracer-atol-dir", tracer_atol_dir,
+                 "Absolute direction-cosine tolerance for the dopri5 error control.  "
+                 "Default 1e-15 is the step-4 qualified setting.")
+      ->default_val(1.0e-15)
+      ->check(CLI::PositiveNumber)
+      ->group("Cherenkov");
+  double tracer_atol_opt_m = 1.0e-10;
   app.add_option("--cherenkov-tracer-atol-optical", tracer_atol_opt_m,
                  "Absolute group-path (optical path) tolerance [m] for the dopri5 "
-                 "error control.")
-      ->default_val(1.0e-4)
+                 "error control.  Default 1e-10 is the step-4 qualified setting.")
+      ->default_val(1.0e-10)
       ->check(CLI::PositiveNumber)
       ->group("Cherenkov");
   int trace_ab_count = 0;
+  double tracer_impact_budget_m = 0.0;
+  app.add_option("--cherenkov-tracer-impact-budget", tracer_impact_budget_m,
+                 "Impact budget [m] for the DOPRI5 plane tracer (Phase 4 step 3). When > 0 "
+                 "a step is shortened until the estimated error PROJECTED ONTO THE TARGET "
+                 "PLANE fits that ray's share of this budget, so the accumulated hit error "
+                 "is bounded by it instead of by whatever 1/(n.u) the geometry applies. 0 "
+                 "disables it. Measured (9 rays x 6 plane orientations, vs a re-landed 1e-8 "
+                 "reference): max hit error 0.881 mm with it off, 0.192 mm with it on at "
+                 "0.19 mm, 0.020 mm with the crossing correction on as well; cost 1.12x and "
+                 "1.24x respectively, and 12 % of accepted steps were shortened.")
+      ->default_val(0.0)
+      ->group("Cherenkov");
+  // Default ON since the production A/B (phase4_plan.md, step 3 task 4): identical hit set,
+  // no measurable cost, and it removes the interpolant term, which is the dominant one at
+  // the near-normal incidence of Telescope mode.
+  bool tracer_relanding = true;
+  bool tracer_no_relanding = false;
+  app.add_flag("--cherenkov-tracer-reland-crossing", tracer_relanding,
+               "Re-land the step that contains the plane crossing so that it ENDS on the "
+               "plane and the 5th-order state, not the quartic interpolant, is the hit. The "
+               "interpolant is off by +2.08 mm at t = 0.25 of a 15-unit step while both "
+               "endpoints are within 0.02 mm (phase4_plan.md step 3 task 1). --cherenkov-"
+               "tracer-no-reland-crossing turns it off again.")
+      ->group("Cherenkov");
+  app.add_flag("--cherenkov-tracer-no-reland-crossing", tracer_no_relanding,
+               "Disable the crossing re-landing correction (overrides the --reland flag).")
+      ->group("Cherenkov");
   std::string cher_table_cache;
   app.add_option("--cherenkov-table-cache", cher_table_cache,
                  "Directory for the on-disk curved-table cache. The geometry table "
@@ -1170,16 +1253,20 @@ int main(int argc, char** argv) {
                  "the table is rebuilt and the file overwritten. Empty = no cache.")
       ->default_val("")
       ->group("Cherenkov");
-  double cher_grazing_clearance = 2400.0;
+  double cher_grazing_clearance = 400.0;
   app.add_option("--cherenkov-grazing-clearance", cher_grazing_clearance,
                  "Grazing rejection band [m]: rays passing within this clearance of their "
-                 "apparent horizon are refused by the geometry table and traced exactly. The "
-                 "impact error is a cliff there: 1.05 m at mu 0.029-0.030, 0.66 m at 0.030-"
-                 "0.031, 0.24 m at 0.031-0.033, then 0.011 m above 0.033 and 0.006 m above "
-                 "0.040. The band is calibrated at 164 m of clearance per 0.001 of mu, so 2400 "
-                 "m puts the cut at mu ~= 0.0347 and keeps every table answer millimetre-"
-                 "accurate. 0 = structural guard only (pre-wave-5 behaviour).")
-      ->default_val(2400.0)
+                 "apparent horizon are refused by the geometry table and traced exactly. "
+                 "Applies to the INWARD block only (photons emitted below the observer, i.e. "
+                 "the 91 deg / Earth-skimming rising population); the outward block is "
+                 "answered down to muMin = 2e-4. Default 400 m, re-measured 2026-12-08 on a "
+                 "91 deg configuration against the fully exact route: max |d impact| 0.14 mm "
+                 "and max |d time| 1.3 ps at every band from 2400 m down to 10 m, while 400 m "
+                 "raises the table-served fraction from 814/2878 to 1406/2878 and cuts the "
+                 "derivative evaluations by 27 %. The old 2400 m came from a pre-fix cliff "
+                 "measured through the telescope continuation and with the dispersion-"
+                 "reference bug present. 0 = structural guard only (pre-wave-5 behaviour).")
+      ->default_val(400.0)
       ->group("Cherenkov");
   app.add_option("--cherenkov-trace-ab", trace_ab_count,
                  "Diagnostic (2g-h2n step A): for the first N Telescope-mode photons that "
@@ -1190,6 +1277,109 @@ int main(int argc, char** argv) {
       ->group("Cherenkov");
   app.add_flag("--disable-cherenkov-fast-timing", disable_fast_timing,
                "Disable the closed-form straight-line timing path (validation reference)")
+      ->group("Cherenkov");
+  std::string cher_plane_back_mode = "off";  // off|step|hybrid|auto|diag ("on" == step)
+  double cher_plane_back_budget_m = 1.0e-3;
+  app.add_option("--cherenkov-plane-back-step", cher_plane_back_mode,
+               "One-step plane propagation for the telescope-plane continuations the table "
+               "cannot serve. The geometry table answers for the r = r_obs SPHERE; telescope "
+               "mode needs its PLANE, and at horizon pointing the plane lies BEHIND the "
+               "table's sphere impact (measured at 88 deg: 47 % of the gated photons, up to "
+               "205 km behind), where the certified tracer refuses and the photon is re-traced "
+               "exactly from its emission -- ~99 % of the tracer time. With this flag the same "
+               "launch state is advanced to the plane with one curvature-corrected step "
+               "(p + L u + 0.5 L^2 a, a = kappa (r_hat - (u.r_hat) u), kappa shared with the "
+               "tracers), gated on the step's own error estimate against "
+               "--cherenkov-plane-back-budget. Modes: off (default), step (one curvature-"
+               "corrected step), hybrid (the CERTIFIED integrator is seeded with the table's "
+               "own sphere state and -u and walks BACKWARD to the plane: no walk approximation "
+               "at all, so the 205 km cases the step must refuse are served), auto (pre-cut the "
+               "provably-outside photons with no trace at all, then hybrid, then step), diag "
+               "(serve NOTHING -- A/B both candidates against the exact tracer on the real "
+               "photons and print the walk/offset histograms; production-identical by "
+               "construction). Every refused candidate keeps the exact tracer.")
+      ->group("Cherenkov");
+  app.add_option("--cherenkov-plane-back-budget", cher_plane_back_budget_m,
+                 "Impact budget [m] for --cherenkov-plane-back-step (default 1e-3). A step "
+                 "whose own error estimate (the distance between the one-kappa and the "
+                 "midpoint-kappa impact points) exceeds it is refused and the exact tracer is "
+                 "kept, so the bound is enforced rather than hoped for. Measured reach of the "
+                 "1 mm default: backward steps up to ~1.1 km (where a straight line would "
+                 "already be 2 cm off). 0 disables the propagation.")
+      ->check(CLI::NonNegativeNumber)
+      ->group("Cherenkov");
+  // ---- Plan B (Stage 2): the telescope-PLANE table ---------------------------
+  // ---- Plan B (Stage 2b): the graded axis and the serving policy --------------
+  // The defaults ARE the measured production configuration, so `--cherenkov-plane-table on`
+  // alone gives the full speed-up; these two options exist so a run can say what it used
+  // instead of relying on the PB_* environment overrides (which still work).
+  std::vector<double> cher_plane_grade{200.0, 0.5, 1.08, 95000.0};
+  app.add_option("--cherenkov-plane-grade", cher_plane_grade,
+                 "Stage 2b graded h axis: H_BREAK_M DH_LO_M RATIO H_MAX_M (default "
+                 "200 0.5 1.08 95000). Fine spacing DH_LO up to H_BREAK (the in-dish accuracy "
+                 "needs dh <= ~0.6 m), then a geometric tail that reaches the ~120 km "
+                 "emissions. H_BREAK <= 0 restores the Stage-1/2 uniform axis.")
+      ->expected(4)
+      ->check(CLI::NonNegativeNumber)
+      ->group("Cherenkov");
+  std::vector<double> cher_plane_reject{200.0, 600.0, 2.5};
+  app.add_option("--cherenkov-plane-reject", cher_plane_reject,
+                 "Stage 2b serving policy: SERVE_MAX_H_M REJECT_GATE_M SCAN_WINDOW (default "
+                 "200 600 2.5). Above SERVE_MAX_H a row only REJECTS, never serves; the gate "
+                 "must exceed the table's worst extrapolation error or a photon truly in the "
+                 "aperture could be rejected. Measured with the Stage-4 graded mu axis at 88 "
+                 "deg: worst 502 m, and falseReject 0 with 100 m, 600 m or 4000 m - but 4000 m "
+                 "costs ~90 % of the rejections there (served 4 758 -> 537) because that "
+                 "population sits at 0.1-4 km, so 600 m is the calibrated default (100 m is "
+                 "safe too and rejects a further ~3 %). At 89/90 deg any of these is free. A "
+                 "reject-only row may look SCAN_WINDOW x (its tabulated path) for the crossing, "
+                 "because a grazing photon arrives on the ASCENDING branch hundreds of km on.")
+      ->expected(3)
+      ->check(CLI::PositiveNumber)
+      ->group("Cherenkov");
+  std::vector<double> cher_plane_mu{1.0e-5, 0.06, 3.0e-4, 1.12};
+  app.add_option("--cherenkov-plane-mu", cher_plane_mu,
+                 "Stage 4 graded mu axis: MU_LO MU_BREAK DMU_LO RATIO (default 1e-5 0.06 3e-4 "
+                 "1.12). Fine spacing DMU_LO on [MU_LO, MU_BREAK] - it sets the in-dish "
+                 "accuracy - then a geometric tail by RATIO out to MU_MAX (0.15). MU_LO must "
+                 "reach below the arrival angles a horizon pointing collects: the 90 deg "
+                 "refused population sat mostly below 1e-3.")
+      ->expected(4)
+      ->check(CLI::PositiveNumber)
+      ->group("Cherenkov");
+  // Stage 4 (2026-12-09): ON by default.  The table is answer-or-fall-through, so it can
+  // only add served photons; it is guarded by telescope projection and costs nothing in
+  // other modes.  Measured at 88 deg full band: 473 s -> 37 s (12.7x) with the yield
+  // bit-identical and falseReject 0 over 324 798 photons checked against the exact tracer.
+  // It does change the output at the MILLIMETRE level (an aperture-rim photon can flip),
+  // so use `off` when reproducing an archived run bit-for-bit.
+  std::string cher_plane_table_mode = "on";  // off|on|diag
+  app.add_option("--cherenkov-plane-table", cher_plane_table_mode,
+                 "Telescope-PLANE table (corsika/modules/cherenkov/PlaneRayTable.hpp; see "
+                 "applications/README_CHERENKOV.md 13.4). The geometry table answers where a "
+                 "ray crosses the r = r_obs SPHERE; telescope mode needs its PLANE, and at 88 "
+                 "deg the two crossings are up to 205 km apart, which is why ~99.7 % of the "
+                 "tracing time used to go into re-tracing refused photons exactly. This table "
+                 "answers the crossing from a pre-built grid of exactly-traced reference rays "
+                 "(2.5 us per lookup), so a photon that misses the dish is REJECTED instead of "
+                 "integrated. MEASURED at 88 deg, full band, 384 619 gated photons: wall "
+                 "472.8 s -> 37.1 s (12.7x, table cached) or 44.7 s on the first run that "
+                 "builds it (3.6 s); ray tracing 452 s -> 12.8 s; yield BIT-IDENTICAL (5 401 "
+                 "bunches / 27 007.7 photons) and falseReject 0 over 324 798 photons compared "
+                 "against the exact tracer. Modes: on (DEFAULT since 2026-12-09 -- serve, and "
+                 "a photon the table cannot reconstruct is re-traced EXACTLY, never the shell "
+                 "continuation, so enabling it can only ADD served photons), off "
+                 "(byte-identical to the pre-2026-12-09 code -- use this to reproduce an "
+                 "archived run exactly), diag (compare with the exact tracer on every photon "
+                 "and serve NOTHING -- production-identical; prints the residual and "
+                 "false-reject counters, and falseReject must stay 0). NOTE: `on` changes the "
+                 "recorded photons by up to ~2 cm and can flip one photon sitting on the 15 m "
+                 "aperture rim. It helps downward pointings (88/89 deg), is limited at 90 deg "
+                 "(only ~41 % of photons are answerable -- about half arrive on rays that "
+                 "never cross the observer's sphere), and is inert for 91-93 deg (upgoing), "
+                 "where the run stays bit-identical. One table per pointing; pair it with "
+                 "--cherenkov-table-cache to pay its 3.6 s build only once.")
+
       ->group("Cherenkov");
   bool enable_cherenkov_profile = false;
   app.add_flag("--cherenkov-profile", enable_cherenkov_profile,
@@ -1219,6 +1409,14 @@ int main(int argc, char** argv) {
                  "additionally capped at 100 so one bunch cannot fill the camera)")
       ->default_val(100.0)
       ->check(CLI::PositiveNumber)
+      ->group("Cherenkov");
+  bool cherenkov_uniform_emission = false;
+  app.add_flag("--cherenkov-uniform-emission", cherenkov_uniform_emission,
+               "A/B switch for the emission-point sampling: place every bunch uniformly "
+               "along the tracking step (legacy behaviour) instead of drawing its position "
+               "from the yield-weighted distribution. The step total and the bunch weights "
+               "are identical either way; only the altitude distribution of the light "
+               "changes. Use it only to reproduce pre-fix runs (see README 11.6).")
       ->group("Cherenkov");
   // 3-D observation-plane recorder options
   int observationSteps = 0;
@@ -1260,6 +1458,15 @@ int main(int argc, char** argv) {
     }
   }
 
+  if (cherenkov_wavelength_range[0] >= cherenkov_wavelength_range[1]) {
+    CORSIKA_LOG_ERROR(
+        "--cherenkov-wavelength-range requires MIN < MAX (received {} and {} nm).",
+        cherenkov_wavelength_range[0], cherenkov_wavelength_range[1]);
+    return 1;
+  }
+  CORSIKA_LOG_INFO("Cherenkov wavelength range: {}-{} nm", cherenkov_wavelength_range[0],
+                   cherenkov_wavelength_range[1]);
+
   // check that we got either PDG or A/Z
   // this can be done with option_groups but the ordering
   // gets all messed up
@@ -1280,11 +1487,22 @@ int main(int argc, char** argv) {
   Point const surface_{rootCS, 0_m, 0_m, constants::EarthRadius::Mean};
   media::GeomagneticModel wmm(rootCS, center, corsika_data("GeoMag/WMM.COF"));
 
-  // build an atmosphere with Keilhauer's parametrization of the
-  // US standard atmosphere into `env`
-    media::create_5layer_atmosphere<EnvironmentInterface, MyExtraEnv>(
-      env, media::AtmosphereId::USStdBK, center, 1.000327, surface_,
-      media::Medium::AirDry1Atm,
+  // Build the atmosphere (density, thickness and nuclear composition) from the SAME
+  // tabulated model that provides the Cherenkov refractive index (--atmosphere-file),
+  // so particle transport and photon propagation see one consistent atmosphere.
+  std::string const atmosphereTablePath = app["--atmosphere-file"]->as<std::string>();
+  CORSIKA_LOG_INFO("Building atmosphere from table \"{}\"", atmosphereTablePath);
+  auto const atmosphereTable = media::AtmosphereTable(center, atmosphereTablePath);
+
+  // Top of the tabulated atmosphere above sea level, used to validate injection points.
+  double const atmosphereTopAboveSeaLevel_m =
+      atmosphereTable.getAltitudeValues().back() / 1_m;
+  CORSIKA_LOG_INFO("Atmosphere table: {} altitude nodes, valid up to {} m above sea level",
+                   atmosphereTable.getAltitudeValues().size(),
+                   atmosphereTopAboveSeaLevel_m);
+
+  media::create_interpolated_atmosphere<EnvironmentInterface, MyExtraEnv>(
+      env, atmosphereTable, 1.000327, surface_, media::Medium::AirDry1Atm,
       // Set geomagnetic field: Bx=28.6 µT (horizontal), Bz=46.4 µT downward => -46.4 µT in +z-up convention
       MagneticFieldVector{rootCS, 28.6_uT, 0_uT, -46.4_uT});
 
@@ -1436,7 +1654,20 @@ int main(int argc, char** argv) {
       tNear / 1_m, tFar / 1_m, useNear ? "NEAR (Earth-skimming)" : "FAR", t / 1_m,
       thetaRad * 180.0 / M_PI,
       ((injectionPos - center).getNorm() - constants::EarthRadius::Mean) / 1_m);
-  
+
+  // The injection point has to lie inside the tabulated atmosphere, otherwise the
+  // atmosphere has no model properties there and the ShowerAxis cannot be built.
+  double const injectionAltitude_m =
+      (injectionPos - center).getNorm() / 1_m - constants::EarthRadius::Mean / 1_m;
+  if (injectionAltitude_m < 0.0 || injectionAltitude_m > atmosphereTopAboveSeaLevel_m) {
+    CORSIKA_LOG_ERROR(
+        "Injection point altitude {} m is outside the tabulated atmosphere "
+        "[0, {}] m above sea level (--injection-height, atmosphere top from "
+        "--atmosphere-file). Aborting.",
+        injectionAltitude_m, atmosphereTopAboveSeaLevel_m);
+    return EXIT_FAILURE;
+  }
+
   // we make the axis much longer than the inj-core distance since the
   // profile will go beyond the core, depending on zenith angle
   media::ShowerAxis const showerAxis{injectionPos, (showerCore - injectionPos) * 1.2, env};
@@ -1520,9 +1751,17 @@ int main(int argc, char** argv) {
                           "wavelength_nm,z_production_m,"
                           "dir_x,dir_y,dir_z,"
                           "dir_ground_x,dir_ground_y,dir_ground_z,"
-                          "time_ns,weight,n_minus_1,path_length_m\n";
+                          "time_ns,weight,n_minus_1,path_length_m,parent_pdg\n";
     }
   }
+
+// Significant digits for the CSV `time_ns` column (used by the CSV recorder below).
+// The absolute arrival time is ~4e5 ns, so the stream default of 6 significant digits
+// would round every photon to the nearest nanosecond; 10 digits resolve ~1e-4 ns there.
+// Only this one field is raised, which costs ~7% of the CSV recorder time and ~4% file
+// size, against ~16% for a global precision(12).  The remaining columns keep the
+// default (6).
+  constexpr int kCsvTimePrecision = 10;
 
 // Define recorder lambda
   corsika::cherenkov::CherenkovProcess::HitRecorder cherenkovRecorder;
@@ -1533,7 +1772,8 @@ int main(int argc, char** argv) {
             double lambda_nm, double z_prod_m,
             double dir_x, double dir_y, double dir_z,
             double dir_ground_x, double dir_ground_y, double dir_ground_z,
-            double time_ns, double weight, double n_prod, double path_length_m) {
+            double time_ns, double weight, double n_prod, double path_length_m,
+            int parent_pdg) {
           ++cherenkovHitCount;
           cherenkovPhotonSum += weight;
 
@@ -1544,6 +1784,7 @@ int main(int argc, char** argv) {
           (void)dir_ground_z;
           (void)n_prod;
           (void)path_length_m;
+          (void)parent_pdg;  // eventio bunch layout is fixed (CHASM, 8 floats)
           
           // Convert to eventio format (CHASM-compatible)
           // x, y in cm (multiply by 100)
@@ -1556,12 +1797,15 @@ int main(int argc, char** argv) {
           float y_cm = static_cast<float>(y_m * 100.0);
           float cx = static_cast<float>(dir_x);
           float cy = static_cast<float>(dir_y);
-          float time_ns_f = static_cast<float>(time_ns);
           float zem_cm = static_cast<float>(z_prod_m * 100.0);
           float n_photons_f = static_cast<float>(weight);
           float wavelength_f = static_cast<float>(lambda_nm);
           
-          eventioWriterPtr->add_photon(x_cm, y_cm, cx, cy, time_ns_f,
+          // `time_ns` stays a double: the writer subtracts a per-event reference and
+          // only then narrows the value to the float32 bunch field, so the recorded
+          // arrival times keep ~1e-7 ns resolution instead of the 0.03125 ns grid that
+          // an absolute time of ~3.9e5 ns would get in float32.
+          eventioWriterPtr->add_photon(x_cm, y_cm, cx, cy, time_ns,
                                        zem_cm, n_photons_f, wavelength_f);
         };
   } else if (cherenkovCsvPtr && *cherenkovCsvPtr) {
@@ -1571,7 +1815,8 @@ int main(int argc, char** argv) {
             double lambda_nm, double z_prod_m,
             double dir_x, double dir_y, double dir_z,
             double dir_ground_x, double dir_ground_y, double dir_ground_z,
-            double time_ns, double weight, double n_prod, double path_length_m) {
+            double time_ns, double weight, double n_prod, double path_length_m,
+            int parent_pdg) {
           ++cherenkovHitCount;
           cherenkovPhotonSum += weight;
           (*cherenkovCsvPtr) << x_m << "," << y_m << "," << z_m << ","
@@ -1579,9 +1824,14 @@ int main(int argc, char** argv) {
                              << dir_x << "," << dir_y << "," << dir_z << ","
                              << dir_ground_x << "," << dir_ground_y << "," 
                              << dir_ground_z << ","
-                             << time_ns << "," << weight << "," 
+                             // `time_ns` is an absolute arrival time (~4e5 ns), so the
+                             // stream default of 6 significant digits would quantise it
+                             // to 1 ns; raise the precision for this field only and
+                             // restore the default for the rest of the row.
+                             << std::setprecision(kCsvTimePrecision) << time_ns
+                             << std::setprecision(6) << "," << weight << "," 
                              << (n_prod - 1.0) << ","
-                             << path_length_m << "\n";
+                             << path_length_m << "," << parent_pdg << "\n";
         };
   }
 
@@ -1897,6 +2147,38 @@ int main(int argc, char** argv) {
     if (riTable->valid()) {
       CORSIKA_LOG_INFO("Refractive-index table: {} nodes, z=[{:.0f}, {:.0f}] m",
                        riTable->size(), riTable->zMin(), riTable->zMax());
+      // ---- hand the exact table to the qualification harness (task 8, step 1) -----
+      // Export the constructor inputs (so the harness rebuilds the SAME object with the
+      // same code) plus probe evaluations (so it can PROVE equality at nodes, between
+      // nodes and at cell boundaries instead of assuming it).
+      if (char const* dumpTab = std::getenv("CHER_DUMP_TABLE")) {
+        auto const& alt = atmAlt_final;
+        auto const& lnN = atmLnNminus1_final;
+        if (std::FILE* fp = std::fopen(dumpTab, "w")) {
+          std::fprintf(fp, "SEAL %.17g %zu %.17g %.17g\n",
+                       constants::EarthRadius::Mean / 1_m, alt.size(),
+                       alt.empty() ? 0.0 : alt.front() * 1000.0,
+                       alt.size() > 1 ? (alt[1] - alt[0]) * 1000.0 : 0.0);
+          for (std::size_t i = 0; i < alt.size(); ++i)
+            std::fprintf(fp, "NODE %.17g %.17g\n", alt[i], lnN[i]);
+          auto const& ri = *riTable;
+          auto const probe = [&](double const zAbs) {
+            std::fprintf(fp, "PROBE %.17g %.17g %.17g %.17g\n", zAbs, ri.N(zAbs),
+                         ri.A(zAbs), ri.dNdz(zAbs));
+          };
+          double const dz = (ri.zMax() - ri.zMin()) / double(ri.size() - 1);
+          for (double const f : {0.0, 0.25, 0.5, 0.75, 0.999}) probe(ri.zMin() + f * (ri.zMax() - ri.zMin()));
+          for (double const zA : {ri.zMin() + 5000.0 * dz, ri.zMin() + 3000.0 * dz})
+            for (double const f : {0.1, 0.5, 0.9}) probe(zA + f * dz);
+          for (int const i : {0, 1, 2, 100, 11998, 11999, 12000}) {
+            double const z = ri.zMin() + double(i) * dz;
+            for (double const e : {-1.0e-9, 0.0, 1.0e-9}) probe(z + e);
+          }
+          std::fclose(fp);
+          CORSIKA_LOG_INFO("Exported refractive-index table ({} nodes) to {}", alt.size(),
+                           dumpTab);
+        }
+      }
     } else {
       CORSIKA_LOG_WARN(
           "Refractive-index table invalid (non-uniform grid?); closed-form timing disabled.");
@@ -1906,8 +2188,8 @@ int main(int argc, char** argv) {
 
   corsika::cherenkov::CherenkovProcess cherenkovProcess(
     /* n                 */ 1.0003,
-    /* lambdaMin         */ 300.0,
-    /* lambdaMax         */ 900.0,
+    /* lambdaMin         */ cherenkov_wavelength_range[0],
+    /* lambdaMax         */ cherenkov_wavelength_range[1],
     /* bunchSize         */ 5.0,
     /* groundZ_m         */ groundZ_m_abs,
     /* recorder          */ cherenkovRecorder,
@@ -1945,6 +2227,94 @@ int main(int argc, char** argv) {
   CORSIKA_LOG_INFO("Cherenkov grazing rejection band: {:.0f} m (rays nearer their apparent "
                    "horizon are traced exactly, keeping the table tau)",
                    cher_grazing_clearance);
+  // ---- plane-back mode: off | step | hybrid | auto | diag ---------------------------
+  using PlaneBackMode = corsika::cherenkov::CherenkovProcess::PlaneBackMode;
+  PlaneBackMode planeBackMode = PlaneBackMode::Off;
+  {
+    std::string m = cher_plane_back_mode;
+    for (std::size_t i = 0; i < m.size(); ++i) {
+      if (m[i] >= 'A' && m[i] <= 'Z') m[i] = char(m[i] - 'A' + 'a');
+    }
+    if (m.empty() || m == "off" || m == "false" || m == "no") {
+      planeBackMode = PlaneBackMode::Off;
+    } else if (m == "on" || m == "true" || m == "yes" || m == "step") {
+      planeBackMode = PlaneBackMode::Step;
+    } else if (m == "hybrid") {
+      planeBackMode = PlaneBackMode::Hybrid;
+    } else if (m == "auto") {
+      planeBackMode = PlaneBackMode::Auto;
+    } else if (m == "diag") {
+      planeBackMode = PlaneBackMode::Diag;
+    } else {
+      CORSIKA_LOG_ERROR(
+          "Unknown --cherenkov-plane-back-step mode '{}' (expected off|step|hybrid|auto|diag).",
+          cher_plane_back_mode);
+      return 1;
+    }
+  }
+  cherenkovProcess.setPlaneBackMode(planeBackMode);
+  cherenkovProcess.setPlaneBackStepBudget(cher_plane_back_budget_m);
+  // ---- Plan B (Stage 2): the telescope-plane table mode: off | on | diag ------
+  {
+    using PlaneTableMode = corsika::cherenkov::CherenkovProcess::PlaneTableMode;
+    PlaneTableMode m = PlaneTableMode::Off;
+    std::string s = cher_plane_table_mode;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+      if (s[i] >= 'A' && s[i] <= 'Z') s[i] = char(s[i] - 'A' + 'a');
+    }
+    if (s.empty() || s == "off" || s == "false" || s == "no") {
+      m = PlaneTableMode::Off;
+    } else if (s == "on" || s == "true" || s == "yes") {
+      m = PlaneTableMode::On;
+    } else if (s == "diag") {
+      m = PlaneTableMode::Diag;
+    } else {
+      CORSIKA_LOG_ERROR("Unknown --cherenkov-plane-table mode '{}' (expected off|on|diag).",
+                        cher_plane_table_mode);
+      return 1;
+    }
+    cherenkovProcess.setPlaneTableMode(m);
+    // Stage 2b: the graded axis and the serving policy (defaults = the measured production
+    // config; the PB_* environment variables are read inside the build and override these).
+    cherenkovProcess.setPlaneTableGrade(cher_plane_grade[0], cher_plane_grade[1],
+                                        cher_plane_grade[2], cher_plane_grade[3],
+                                        cher_plane_reject[0], cher_plane_reject[1]);
+    cherenkovProcess.setPlaneTableScanWindow(cher_plane_reject[2]);
+    // Stage 4: the graded mu axis (defaults: 1e-5 .. 0.06 at 3e-4, then geometric to 0.15).
+    cherenkovProcess.setPlaneTableMuAxis(cher_plane_mu[0], cher_plane_mu[1], cher_plane_mu[2],
+                                         cher_plane_mu[3]);
+    char const* const modeName = (m == PlaneTableMode::Off)
+                                     ? "off"
+                                     : (m == PlaneTableMode::On ? "on" : "diag");
+    CORSIKA_LOG_INFO(
+        "Cherenkov plane table (Plan B): {} -- graded h axis (hBreak {:.6g} m, dhLo {:.6g} m, "
+        "tail ratio {:.4g}, hMax {:.6g} m), graded mu axis (muLo {:.4g}, muBreak {:.4g}, dMuLo "
+        "{:.4g}, ratio {:.4g}) | serveMaxH {:.6g} m, rejectGate {:.6g} m, scan window {:.3g}x "
+        "| one table per pointing; a photon the table cannot reconstruct is re-traced EXACTLY "
+        "(never the shell continuation).",
+        modeName, cher_plane_grade[0], cher_plane_grade[1], cher_plane_grade[2],
+        cher_plane_grade[3], cher_plane_mu[0], cher_plane_mu[1], cher_plane_mu[2],
+        cher_plane_mu[3], cher_plane_reject[0], cher_plane_reject[1], cher_plane_reject[2]);
+    if (m != PlaneTableMode::Off) {
+      // Build it NOW, while the process is idle: lazily it would be built on the first
+      // gated photon, i.e. with every other worker thread mid-shower, which stretches the
+      // same ~1.7 s of work to ~9 s of wall clock (measured: PB_WINDOW / stage2b).
+      auto const tPrep0 = std::chrono::steady_clock::now();
+      cherenkovProcess.preparePlaneTable();
+      double const prepS =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - tPrep0).count();
+      CORSIKA_LOG_INFO(
+          "Cherenkov plane table: prepared eagerly in {:.3f} s (idle process; the lazy path "
+          "used to pay this inside the shower at ~5x the wall clock).",
+          prepS);
+    }
+  }
+  CORSIKA_LOG_INFO(
+      "Cherenkov plane-back step: {} (budget {:.3g} m) -- how a REFUSED telescope-plane "
+      "continuation may be answered: step (one curvature-corrected step), hybrid (certified "
+      "backward walk from the table's own sphere state), auto (pre-cut then hybrid then step), "
+      "diag (measure only, serve nothing). Off keeps the exact tracer.",
+      cher_plane_back_mode, cher_plane_back_budget_m);
   if (trace_ab_count > 0) {
     // 2g-h2n step A: per-photon A/B of the table route against the plane integrator.
     boost::filesystem::path const abFile = cherDir / "cherenkov_ab.csv";
@@ -1959,6 +2329,16 @@ int main(int argc, char** argv) {
   }
   CORSIKA_LOG_INFO("Cherenkov fast timing: {}",
                    cherenkovProcess.fastTimingEnabled() ? "on" : "off");
+
+  // Fix A: emission-point sampling.  Default = yield-weighted (the bunch is placed where
+  // the light is actually produced); --cherenkov-uniform-emission restores the legacy
+  // uniform-along-the-step placement for A/B comparisons.  The step total, the Poisson
+  // draw and the bunch weights are identical either way.
+  cherenkovProcess.setYieldWeightedEmission(!cherenkov_uniform_emission);
+  CORSIKA_LOG_INFO("Cherenkov emission-point sampling: {}",
+                   cherenkovProcess.yieldWeightedEmission()
+                       ? "yield-weighted (production profile)"
+                       : "uniform along the step (legacy A/B mode)");
 
   // ---- Phase 3: exact-tracer integrator ---------------------------------------
   {
@@ -1977,15 +2357,19 @@ int main(int argc, char** argv) {
     cherenkovProcess.setDopriStepLimits(1.0e-3, tracer_max_step_m);
     cherenkovProcess.setDopriTolerances(tracer_atol_pos_m, tracer_atol_dir,
                                         tracer_atol_opt_m);
+    cherenkovProcess.setImpactBudget(tracer_impact_budget_m);
+    cherenkovProcess.setCrossingRelanding(tracer_relanding && !tracer_no_relanding);
     CORSIKA_LOG_INFO(
         "Cherenkov exact tracer: {} (max step {} m, atol pos {} m / dir {} / optical "
-        "{} m; dopri5 requires a separable index and a refractive-index table)",
+        "{} m; impact budget {} m, crossing re-landing {}; dopri5 requires a separable "
+        "index and a refractive-index table)",
         (mode == TracerIntegrator::DOPRI5)    ? "dopri5 adaptive 5(4)"
         : (mode == TracerIntegrator::TANGENT) ? "tangent only (turning-point coordinates)"
         : (mode == TracerIntegrator::AUTO)    ? "auto (tangent, dopri5 fallback)"
                                               : "rk4 fixed step",
         (tracer_max_step_m > 0.0) ? tracer_max_step_m : -1.0, tracer_atol_pos_m,
-        tracer_atol_dir, tracer_atol_opt_m);
+        tracer_atol_dir, tracer_atol_opt_m, tracer_impact_budget_m,
+        (tracer_relanding && !tracer_no_relanding) ? "on" : "off");
   }
 
   
@@ -2003,12 +2387,19 @@ int main(int argc, char** argv) {
 
   auto const all_elements = corsika::media::get_all_elements_in_universe(env);
   // have SIBYLL always for PROPOSAL photo-hadronic interactions
-  auto sibyll = std::make_shared<corsika::sibyll::Interaction>(
+  auto sibyll = std::make_shared<corsika::sibyll::Interaction<sibyll23d, sibyll23d_nuclib>>(
       all_elements, corsika::setup::C7trackedParticles);
 
   if (auto const modelStr = app["--hadronModel"]->as<std::string>();
       modelStr == "SIBYLL-2.3d") {
     heModel = DynamicInteractionProcess<StackType>{sibyll};
+  } else if (modelStr == "SIBYLL-2.3e") {
+    CORSIKA_LOG_INFO(
+        "SIBYLL 2.3e selected for hadronic interactions; the PROPOSAL "
+        "photo-hadronic branch keeps SIBYLL 2.3d.");
+    heModel = DynamicInteractionProcess<StackType>{
+        std::make_shared<corsika::sibyll::Interaction<sibyll23e, sibyll23e_nuclib>>(
+            all_elements, corsika::setup::C7trackedParticles)};
   } else if (modelStr == "QGSJet-II.04") {
     heModel = DynamicInteractionProcess<StackType>{
         std::make_shared<corsika::qgsjetII::Interaction>()};
@@ -2264,11 +2655,10 @@ CORSIKA_LOG_INFO(
 
   /* === validate the primary's starting point against the atmosphere === */
   // Radial distance of the starting point from the Earth centre, expressed as
-  // height above sea level. The CORSIKA 7 5-layer atmospheres (USStdBK, ...) are
-  // valid for heights up to 112.8 km above sea level; above that the outer layer is
-  // of constant density -- see corsika/media/CORSIKA7Atmospheres.hpp.
+  // height above sea level. The tabulated atmosphere (--atmosphere-file) is valid up
+  // to its highest tabulated altitude; above that the outermost layer is extrapolated.
   // This check is unconditional: it also validates the nominal --injection-height.
-  constexpr double kAtmosphereTopAboveSeaLevel_m = 112.8e3;
+  double const kAtmosphereTopAboveSeaLevel_m = atmosphereTopAboveSeaLevel_m;
   double const injRadius_m = (injectionPosPrimary - center).getNorm() / 1_m;
   double const hInj_m = injRadius_m - constants::EarthRadius::Mean / 1_m;
 
@@ -2285,7 +2675,7 @@ CORSIKA_LOG_INFO(
   if (hInj_m > kAtmosphereTopAboveSeaLevel_m) {
     CORSIKA_LOG_ERROR(
         "Injection point is ABOVE the atmosphere: r={} m, h={} m > {} m "
-        "(CORSIKA 7 5-layer atmosphere validity top). Aborting.",
+        "(top of the tabulated atmosphere). Aborting.",
         injRadius_m, hInj_m, kAtmosphereTopAboveSeaLevel_m);
     return EXIT_FAILURE;
   }
@@ -2809,8 +3199,18 @@ CORSIKA_LOG_INFO(
   auto const run_seconds =
       std::chrono::duration_cast<std::chrono::duration<double>>(run_end - run_start).count();
   CORSIKA_LOG_INFO("Run time: {:.3f} s", run_seconds);
-  CORSIKA_LOG_INFO("Cascade (EAS.run) time: {:.3f} s ({:.1f}% of total)", cascadeSeconds,
-                   100.0 * cascadeSeconds / std::max(1e-9, run_seconds));
+  // The EAS.run() timer wraps the whole cascade, and the Cherenkov process runs INSIDE it
+  // (photons are produced and traced per tracking step), so the raw value carries the ray
+  // tracing loop with it.  Report the cascade net of that loop and say what was removed, so
+  // the number describes the particle cascade while the tracing cost stays visible.
+  double const rayTraceSeconds = cherenkovProcess.rayTraceSeconds();
+  double const rayTracePrepSeconds = cherenkovProcess.rayTraceTablePrepSeconds();
+  double const cascadeOnlySeconds = std::max(0.0, cascadeSeconds - rayTraceSeconds);
+  CORSIKA_LOG_INFO("Cascade (EAS.run) time: {:.3f} s ({:.1f}% of total) "
+                   "[ray tracing {:.3f} s excluded, of which table preparation {:.3f} s; "
+                   "raw EAS.run() {:.3f} s]",
+                   cascadeOnlySeconds, 100.0 * cascadeOnlySeconds / std::max(1e-9, run_seconds),
+                   rayTraceSeconds, rayTracePrepSeconds, cascadeSeconds);
   if (enable_cherenkov_profile) {
     auto const& p = cherenkovProcess.getProfile();
     CORSIKA_LOG_INFO(
@@ -2833,14 +3233,30 @@ CORSIKA_LOG_INFO(
     std::size_t rejectedTotal = 0;
     for (int k = 0; k < 9; ++k) rejectedTotal += s.rejected[k];
     CORSIKA_LOG_INFO(
-        "Cherenkov curved-route summary: tableAvailable={} attempted={} bypassed={} hits={} "
-        "(above={} below={}) rejected={} legacyOK={} legacyFail={} "
-        "blindLegacyOK={} blindLegacyFail={} dropped={}",
-        s.tableAvailable, s.tableAttempted, s.bypassed, s.hits, s.tableHitAbove, s.tableHitBelow,
-        rejectedTotal, s.legacyFallbackSucceeded, s.legacyFallbackFailed,
+        "Cherenkov curved-route summary: tableAvailable={} tableAttempted={} lookups={} "
+        "bypassed={} hits={} (above={} below={}) planeContinuationRefused={} rejected={} "
+        "legacyOK={} legacyFail={} blindLegacyOK={} blindLegacyFail={} dropped={}",
+        s.tableAvailable, s.tableAttempted, s.attempted, s.bypassed, s.hits, s.tableHitAbove,
+        s.tableHitBelow, s.planeContinuationRefused, rejectedTotal,
+        s.legacyFallbackSucceeded, s.legacyFallbackFailed,
         s.bypassedLegacySucceeded, s.bypassedLegacyFailed, s.finalDrop);
     if (!s.tableAvailable && !s.unavailableReason.empty()) {
         CORSIKA_LOG_WARN("Cherenkov curved table UNAVAILABLE: {}", s.unavailableReason);
+    }
+    // Telescope acceptance: the aperture cut used to be silent (the counters were
+    // function-local and never printed), which is how a 43 % photon loss in the
+    // launch-and-continue configuration stayed invisible.  hits + misses should equal the
+    // gated population.
+    {
+        auto const ta = cherenkovProcess.telescopeAcceptanceStats();
+        if (ta.hits + ta.misses > 0) {
+            CORSIKA_LOG_INFO(
+                "Cherenkov telescope acceptance: recorded {} | dropped {} "
+                "(outside the dish radius {}, parallel to the plane {}), of which from the "
+                "REFUSED plane-continuation route: recorded {} / aperture-cut {}",
+                ta.hits, ta.misses, ta.apertureCut, ta.parallel, ta.recordedRefused,
+                ta.apertureCutRefused);
+        }
     }
     CORSIKA_LOG_INFO(
         "Cherenkov tau provenance: absorption table={} exact chord={} missing={} | "
@@ -2853,23 +3269,91 @@ CORSIKA_LOG_INFO(
     }
     auto const pb = cherenkovProcess.planeBackStats();
     if (pb.calls > 0) {
+        // min tPlane is +inf when no backward crossing was ever seen; print it as such
+        // instead of a bogus 0.00 (the counter used to be seeded at 0 and could never go
+        // negative, so it always reported 0.00 and hid a 0.5-870 m violation).
+        std::string const minT = std::isinf(pb.minTPlane)
+                                     ? std::string("none")
+                                     : std::to_string(pb.minTPlane);
         CORSIKA_LOG_INFO(
             "Cherenkov plane-crossing test (step C): calls={} backward={} "
-            "(|tPlane|<=1 m: {}) rejected={} min tPlane={:.2f} m",
-            pb.calls, pb.backward, pb.nearZero, pb.rejected, pb.minTPlane);
+            "(within tolerance {} m: {}) rejected={} min tPlane={} m",
+            pb.calls, pb.backward, cherenkovProcess.planeBackTolerance(), pb.nearZero,
+            pb.rejected, minT);
     }
   }
+    auto const ptab = cherenkovProcess.planeTableStats();
+    if (ptab.calls > 0 || ptab.attempted) {
+        CORSIKA_LOG_INFO(
+            "Cherenkov plane table (Plan B): calls {} | served {} ({} in the dish, {} "
+            "rejected Outside) | refused -> exact tracer: NoSolution {} OutOfGrid {} | "
+            "build {} nodes ({} refused) in {:.2f} s{} | diag rows {} falseReject {} "
+            "falseServe {} | residuals vs exact: max |d impact| {:.3e} m, mean {:.3e} m, "
+            "max |d path| {:.3e} m",
+            ptab.calls, ptab.served, ptab.servedInDish, ptab.rejectedOutside,
+            ptab.refusedNoSolution, ptab.refusedOutOfGrid, ptab.buildNodes, ptab.buildRefused,
+            ptab.buildSeconds,
+            ptab.available ? "" : (std::string(" [UNAVAILABLE: ") + ptab.unavailableReason + "]"),
+            ptab.diagRows, ptab.falseReject, ptab.falseServe, ptab.maxResidual_m,
+            ptab.served ? ptab.sumResidual_m / double(ptab.served) : 0.0,
+            ptab.maxPathResidual_m);
+        // ---- Stage 2b-0: the OutOfGrid census ------------------------------------
+        // Where the photons the grid could not index actually sit.  Raw bin counts
+        // against the fixed edges (CherenkovProcess::kPlaneOGHEdgesM / kPlaneOGMuEdges),
+        // so the graded h axis of Stage 2b is designed from the measured population.
+        // h < 0 needs a DIFFERENT axis (rising emissions, see kPlaneOGHNeg).
+        if (ptab.refusedOutOfGrid > 0) {
+            std::string hBins, muBins;
+            for (int k = 0; k < corsika::cherenkov::CherenkovProcess::kPlaneOGHBins; ++k) {
+                if (k != 0) hBins += ',';
+                hBins += std::to_string(ptab.outOfGridH[k]);
+            }
+            for (int k = 0; k < corsika::cherenkov::CherenkovProcess::kPlaneOGMuBins; ++k) {
+                if (k != 0) muBins += ',';
+                muBins += std::to_string(ptab.outOfGridMu[k]);
+            }
+            CORSIKA_LOG_INFO(
+                "Plane-table OutOfGrid census (Stage 2b-0): h bins (edges 0,0.1,0.2,0.3,0.5,"
+                "0.7,1,1.5,2,3,5,7,10,15,20,30,50,70,100,120,130 km) = [{}] | h<0 {} h>130km "
+                "{} | mu bins (edges 0,0.02,0.04,0.06,0.08,0.10,0.15,0.20,0.25) = [{}] | "
+                "mu>0.25 {}",
+                hBins, ptab.outOfGridHNeg, ptab.outOfGridHOver, muBins, ptab.outOfGridMuOver);
+        }
+    }
+    auto const ps = cherenkovProcess.planeStepStats();
+    if (ps.calls > 0 || cherenkovProcess.planeBackServing() ||
+        cherenkovProcess.planeBackMode() == PlaneBackMode::Diag) {
+        CORSIKA_LOG_INFO(
+            "Cherenkov plane-back step (one-step propagation to the telescope plane): "
+            "calls={} served={} over-budget={} no-root={} degenerate={} "
+            "worst served error estimate={:.3e} m (budget {:.3g} m) | hybrid calls={} served={} "
+            "failed={} longest walk={:.4g} m | diag rows={} | pre-cut fired={} false-cut={}",
+            ps.calls, ps.served, ps.overBudget, ps.noRoot, ps.degenerate, ps.maxErr_m,
+            cherenkovProcess.planeBackStepBudget(), ps.hybridCalls, ps.hybridServed,
+            ps.hybridFailed, ps.hybridMaxWalk_m, ps.diagRows, ps.preCutFired,
+            ps.preCutFalseCut);
+    }
   // ---- Phase 3: exact-tracer counters ------------------------------------------
   {
     auto const t = cherenkovProcess.tracerStats();
     CORSIKA_LOG_INFO(
         "Cherenkov exact tracer: {} dopri5 / {} tangent / {} rk4 rays | tangent "
-        "refused {} ({} of them re-traced by dopri5) | steps {} accepted / {} rejected, "
+        "refused {} ({} of them re-traced by dopri5) | tangent refusal reasons "
+        "[launch,behind,radial,no-turn,bracket,ground,minstep,steplimit] {} {} {} {} {} {} {} {} "
+        "| steps {} accepted / {} rejected, "
         "{} derivative evals, h[min/max]={:.4g}/{:.4g} m, capped {}, crossing iters {}, "
-        "min-step failures {}",
+        "min-step failures {} | impact control: {} steps kept / {} shortened, {} steps and "
+        "{} RAYS uncertified [{} dopri / {} tangent; worst projected sum {:.4g} mm, {} of them "
+        "> 1 mm; min |n.u| {:.3g}]",
         t.dopriRays, t.tangentRays, t.rk4Rays, t.tangentUncertified, t.tangentFallbacks,
+        t.tangentRefuse[0], t.tangentRefuse[1], t.tangentRefuse[2], t.tangentRefuse[3],
+        t.tangentRefuse[4], t.tangentRefuse[5], t.tangentRefuse[6], t.tangentRefuse[7],
         t.accepted, t.rejected, t.fEvaluations, t.hMin, t.hMax, t.cappedSteps,
-        t.crossingIterations, t.minStepFailures);
+        t.crossingIterations, t.minStepFailures, t.impactAccepted, t.impactRejections,
+        t.impactUncertifiedSteps, cherenkovProcess.impactUncertified(),
+        cherenkovProcess.impactUncDopri(), cherenkovProcess.impactUncTangent(),
+        cherenkovProcess.impactMaxSum() * 1e3, cherenkovProcess.impactOver1mm(),
+        cherenkovProcess.impactMinCn());
   }
   CORSIKA_LOG_INFO("Cherenkov yield: bunches={} photons(sum of weights)={:.1f}",
                    cherenkovHitCount, cherenkovPhotonSum);

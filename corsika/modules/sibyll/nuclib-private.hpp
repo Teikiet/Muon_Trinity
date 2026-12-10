@@ -2,9 +2,9 @@
 #include "nuclib-types.hpp"
 
 extern "C" {
-    extern CNUCMS cnucms_;
-    extern CNUCSIGNUC cnucsignuc_;
-    extern FRAGMENTS fragments_;
+extern CNUCMS cnucms_;
+extern CNUCSIGNUC cnucsignuc_;
+extern FRAGMENTS fragments_;
 
 // subroutine to initiate nuclib
 void nuc_nuc_ini_();

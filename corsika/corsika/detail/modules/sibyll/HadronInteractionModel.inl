@@ -15,57 +15,63 @@
 #include <corsika/modules/Random.hpp>
 
 #include <sibyll2.3d-public.hpp>
+#include <sibyll2.3e-public.hpp>
 
 #include <tuple>
 
 namespace corsika::sibyll {
 
-  inline void HadronInteractionModel::setVerbose(bool const flag) {
+  template <typename Sibyll>
+  inline void HadronInteractionModel<Sibyll>::setVerbose(bool const flag) {
     sibyll_listing_ = flag;
   }
 
-  inline HadronInteractionModel::HadronInteractionModel()
+  template <typename Sibyll>
+  inline HadronInteractionModel<Sibyll>::HadronInteractionModel()
       : sibyll_listing_(false)
       , internal_decays_(false)
       , stable_particles_{} {
     // initialize Sibyll
-    corsika::connect_random_stream("sibyll", ::sibyll23d::set_rng_function);
+    corsika::connect_random_stream("sibyll", Sibyll::set_rng_function);
     static bool initialized = false;
     if (!initialized) {
-      ::sibyll23d::sibyll_ini_();
+      Sibyll::sibyll_ini_();
       initialized = true;
     }
   }
 
-  inline HadronInteractionModel::HadronInteractionModel(std::set<Code> vlist)
+  template <typename Sibyll>
+  inline HadronInteractionModel<Sibyll>::HadronInteractionModel(std::set<Code> vlist)
       : sibyll_listing_(false)
       , internal_decays_(true)
       , stable_particles_(std::move(vlist)) {
     // initialize Sibyll
-    corsika::connect_random_stream("sibyll", ::sibyll23d::set_rng_function);
+    corsika::connect_random_stream("sibyll", Sibyll::set_rng_function);
     static bool initialized = false;
     if (!initialized) {
-      ::sibyll23d::sibyll_ini_();
+      Sibyll::sibyll_ini_();
       initialized = true;
     }
   }
 
-  inline void HadronInteractionModel::setAllParticlesUnstable() {
+  template <typename Sibyll>
+  inline void HadronInteractionModel<Sibyll>::setAllParticlesUnstable() {
     // activate all decays in SIBYLL
     CORSIKA_LOGGER_DEBUG(logger_, "setting all particles \"unstable\".");
     for (int i = 0; i < 99; ++i)
-      ::sibyll23d::s_csydec_->idb[i] = abs(::sibyll23d::s_csydec_->idb[i]);
+      Sibyll::s_csydec_->idb[i] = abs(Sibyll::s_csydec_->idb[i]);
   }
 
-  inline void HadronInteractionModel::setParticleListStable(std::set<Code> vList) {
+  template <typename Sibyll>
+  inline void HadronInteractionModel<Sibyll>::setParticleListStable(
+      std::set<Code> vList) {
     // de-activate specific decays in SIBYLL
     for (auto const p : vList) {
       CORSIKA_LOGGER_DEBUG(logger_, "setting {} as \"stable\". ", p);
       auto const sib_code = sibyll::convertToSibyll(p);
       if (sib_code != corsika::sibyll::SibyllCode::Unknown) {
         int const s_id = abs(static_cast<int>(sib_code));
-        ::sibyll23d::s_csydec_->idb[s_id - 1] =
-            (-1) * abs(::sibyll23d::s_csydec_->idb[s_id - 1]);
+        Sibyll::s_csydec_->idb[s_id - 1] = (-1) * abs(Sibyll::s_csydec_->idb[s_id - 1]);
       } else {
         CORSIKA_LOGGER_WARN(logger_,
                             "particle {} not known to SIBYLL! Cannot set stable!", p);
@@ -73,11 +79,13 @@ namespace corsika::sibyll {
     }
   }
 
-  inline HadronInteractionModel::~HadronInteractionModel() {
+  template <typename Sibyll>
+  inline HadronInteractionModel<Sibyll>::~HadronInteractionModel() {
     CORSIKA_LOGGER_DEBUG(logger_, "Sibyll::Model n={}, Nnuc={}", count_, nucCount_);
   }
 
-  inline bool constexpr HadronInteractionModel::isValid(
+  template <typename Sibyll>
+  inline bool constexpr HadronInteractionModel<Sibyll>::isValid(
       Code const projectileId, Code const targetId, HEPEnergyType const sqrtSnn) const {
     if ((minEnergyCoM_ > sqrtSnn) || (sqrtSnn > maxEnergyCoM_)) { return false; }
 
@@ -96,11 +104,11 @@ namespace corsika::sibyll {
     return true;
   }
 
+  template <typename Sibyll>
   inline std::tuple<CrossSectionType, CrossSectionType>
-  HadronInteractionModel::getCrossSectionInelEla(Code const projectileId,
-                                                 Code const targetId,
-                                                 FourMomentum const& projectileP4,
-                                                 FourMomentum const& targetP4) const {
+  HadronInteractionModel<Sibyll>::getCrossSectionInelEla(
+      Code const projectileId, Code const targetId, FourMomentum const& projectileP4,
+      FourMomentum const& targetP4) const {
 
     int targetSibCode = 1; // nucleon or particle count
     if (is_nucleus(targetId)) { targetSibCode = get_nucleus_A(targetId); }
@@ -129,11 +137,11 @@ namespace corsika::sibyll {
     if (targetId == Code::Proton || targetId == Code::Hydrogen ||
         targetId == Code::Neutron) {
       // single nucleon target
-      ::sibyll23d::sib_sigma_hp_(iBeam, dEcm, dum1, sigEla, sigProd, dumdif, dum3, dum4);
+      Sibyll::sib_sigma_hp_(iBeam, dEcm, dum1, sigEla, sigProd, dumdif, dum3, dum4);
     } else {
       // nuclear target
       int const iTarget = get_nucleus_A(targetId);
-      ::sibyll23d::sib_sigma_hnuc_(iBeam, iTarget, dEcm, sigProd, dummy, sigEla);
+      Sibyll::sib_sigma_hnuc_(iBeam, iTarget, dEcm, sigProd, dummy, sigEla);
     }
     return {sigProd * 1_mb, sigEla * 1_mb};
   }
@@ -143,12 +151,11 @@ namespace corsika::sibyll {
    * event is copied (and boosted) into the shower lab frame.
    */
 
+  template <typename Sibyll>
   template <typename TSecondaryView>
-  inline void HadronInteractionModel::doInteraction(TSecondaryView& secondaries,
-                                                    Code const projectileId,
-                                                    Code const targetId,
-                                                    FourMomentum const& projectileP4,
-                                                    FourMomentum const& targetP4) {
+  inline void HadronInteractionModel<Sibyll>::doInteraction(
+      TSecondaryView& secondaries, Code const projectileId, Code const targetId,
+      FourMomentum const& projectileP4, FourMomentum const& targetP4) {
 
     int targetSibCode = 1; // nucleon or particle count
     if (is_nucleus(targetId)) { targetSibCode = get_nucleus_A(targetId); }
@@ -177,20 +184,20 @@ namespace corsika::sibyll {
       setParticleListStable(stable_particles_);
     }
     // running sibyll, filling stack
-    ::sibyll23d::sibyll_(projectileSibyllCode, targetSibCode, sqs);
-    if (internal_decays_) ::sibyll23d::decsib_();
+    Sibyll::sibyll_(projectileSibyllCode, targetSibCode, sqs);
+    if (internal_decays_) Sibyll::decsib_();
 
     if (sibyll_listing_) {
       // print final state
       int print_unit = 6;
-      ::sibyll23d::sib_list_(print_unit);
-      nucCount_ += ::sibyll23d::get_nwounded() - 1;
+      Sibyll::sib_list_(print_unit);
+      nucCount_ += Sibyll::get_nwounded() - 1;
     }
 
     // add particles from sibyll to stack
 
     // link to sibyll stack
-    SibStack ss;
+    SibStack<Sibyll> ss;
 
     MomentumVector Plab_final(0.0_GeV, 0.0_GeV, 0.0_GeV);
     HEPEnergyType Elab_final = 0_GeV, Ecm_final = 0_GeV;

@@ -10,12 +10,14 @@
 #include <corsika/framework/core/ParticleProperties.hpp>
 #include <corsika/framework/process/DecayProcess.hpp>
 
+#include <corsika/modules/sibyll/DefaultModel.hpp>
+
 #include <set>
 #include <vector>
 
 namespace corsika::sibyll {
-
-  class Decay : public DecayProcess<Decay> {
+  template <typename Sibyll = sibyll23d>
+  class Decay : public DecayProcess<Decay<Sibyll>> {
 
   public:
     Decay(const bool sibyll_listing = false);

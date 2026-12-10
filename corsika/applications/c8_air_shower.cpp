@@ -341,7 +341,7 @@ int main(int argc, char** argv) {
       ->group("Misc.");
   app.add_option("-M,--hadronModel", "High-energy hadronic interaction model")
       ->default_val("SIBYLL-2.3d")
-      ->check(CLI::IsMember({"SIBYLL-2.3d", "QGSJet-II.04", "QGSJet-III", "EPOS-LHC",
+      ->check(CLI::IsMember({"SIBYLL-2.3d", "SIBYLL-2.3e", "QGSJet-II.04", "QGSJet-III", "EPOS-LHC",
                              "EPOS-LHC-R", "Pythia8"}))
       ->group("Misc.");
   app.add_option("-T,--hadronModelTransitionEnergy",
@@ -526,12 +526,23 @@ int main(int argc, char** argv) {
 
   auto const all_elements = corsika::media::get_all_elements_in_universe(env);
   // have SIBYLL always for PROPOSAL photo-hadronic interactions
+  // NOTE: the SIBYLL version used here for the PROPOSAL photo-hadronic branch is
+  // fixed at compile time (corsika::proposal::Interaction is templated on the
+  // hadronic model type), so --hadronModel cannot be forwarded to it.
   auto sibyll =
-      std::make_shared<corsika::sibyll::Interaction>(all_elements, trackedParticles);
+      std::make_shared<corsika::sibyll::Interaction<sibyll23d, sibyll23d_nuclib>>(
+          all_elements, trackedParticles);
 
-  if (auto const modelStr = app["--hadronModel"]->as<std::string>();
-      modelStr == "SIBYLL-2.3d") {
+  auto const modelStr = app["--hadronModel"]->as<std::string>();
+  if (modelStr == "SIBYLL-2.3d") {
     heModel = DynamicInteractionProcess<StackType>{sibyll};
+  } else if (modelStr == "SIBYLL-2.3e") {
+    CORSIKA_LOG_INFO(
+        "SIBYLL 2.3e selected for hadronic interactions; the PROPOSAL "
+        "photo-hadronic branch keeps SIBYLL 2.3d.");
+    heModel = DynamicInteractionProcess<StackType>{
+        std::make_shared<corsika::sibyll::Interaction<sibyll23e, sibyll23e_nuclib>>(
+            all_elements, trackedParticles)};
   } else if (modelStr == "QGSJet-II.04") {
     heModel = DynamicInteractionProcess<StackType>{
         std::make_shared<corsika::qgsjetII::Interaction>()};

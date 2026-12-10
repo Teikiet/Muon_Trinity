@@ -3557,30 +3557,55 @@ Artefacts: `Muon_Trinity/plot/cherenkov_xy_E1e5.png` (6 panels, 20 bins),
 
 ## Section 26 — Step C verdict, and the design of the plane-parametrised table (step D)
 
-### 26.1 C: the `tPlane <= 0` branch is legitimate and never fires in production
+### 26.1 C: the `tPlane <= 0` branch — CORRECTED (it fires on 96 % of launch-and-continue calls)
+
+> **This section was wrong and is superseded by the measurement below.** The "never fires"
+> verdict was taken on the EMISSION-launched route, which is indeed always forward
+> (`backward = 0`). It does not describe the launch-and-continue route the branch was added
+> for, and on that route the branch fired for almost every photon.
 
 `rayTraceSphericalToPlane` accepts a plane crossing at `tPlane <= 0` and places the impact
-at `p + tPlane*u`. That looked like a phantom-hit factory (a photon cannot reach a plane
-behind it), so it was instrumented before any policy was chosen
-(`CherenkovProcess::planeBackStats()`):
+at `p + tPlane*u`, which is a phantom hit whenever the plane really is behind the launch
+state. Measured on the **launch-and-continue** route, 30 deg zenith / telescope pointing,
+1500 m dish, 1e7 GeV (E1e7_zen30, task_1):
 
 ```
-1e5 GeV, curve (no table), all 67,791 gated photons through the plane tracer:
-  plane-crossing test: calls=67791  backward=0  (|tPlane|<=1 m: 0)  min tPlane=0.00 m
-  blindLegacyOK=66824  blindLegacyFail=967
+plane-crossing test: calls=66829  backward=64137 (|tPlane|<=1 m: 282)  rejected=0
+                     min tPlane=0.00 m        <- dead diagnostic, see below
+Cherenkov yield:     bunches=38253  photons=191274.4      (no-table: 66829 / 334163.0)
 ```
 
-**Zero occurrences.** The 9 140 "rescued upgoing photons" seen at 1e4 GeV were ordinary
-*forward* crossings: a photon emitted above the dish moving outward can still cross the
-vertical dish plane ahead of it. The earlier reading of that counter was an inference, not
-a measurement, and it was wrong.
+**64 137 of 66 829 (96 %) took the branch**, and the impact recorded for those photons was
+the stale one: pairing the two runs photon-by-photon (the emission is identical, so the key
+`zem+wavelength+cx+cy+weight` matches all 66 829 photons 1:1) gives a displacement of
+`y_table - y_exact` = 0 … +1500 m (median +320 m) with an arrival time late by
+`5.79 ns` per metre of displacement (up to 9.5 us). 42.8 % of the photons then fell outside
+the aperture and were **silently dropped**: the aperture cut was counted into a
+function-local `missCounter` that was never printed, so the run log said `dropped 0`.
 
-Two cutoffs were tried and both were rejected by measurement: 100 m → 4 acceptance rows
-became `contFail` (the test's "table hit but the plane continuation failed" guard), 1 km →
-2 still. The reason is physical: a rising photon can cross the dish plane *well before* it
-reaches `r = r_obs`, which is precisely the case the branch exists for. It is therefore
-kept without a magnitude cutoff, **counted** (`calls/backward/nearZero/minTPlane`) so that
-a future geometry which starts abusing it is visible instead of silent.
+Two reasons the branch was invisible:
+
+* `planeMinT_` was seeded at `0.0` and only ever `min()`-ed, so `min tPlane` could never go
+  negative and always printed `0.00` (it is now seeded at `+inf`, and reports `-32516 m`
+  on this configuration);
+* the loss happens *after* `traceCurvedGround()` returned a hit, so no curved-route counter
+  could see it.
+
+**Policy now enforced.** A crossing behind the launch state is a hit only within
+`CherenkovProcess::kPlaneBackTolerance_m = 1 m` (the numerical-tangency case the branch was
+written for). Farther behind it is REFUSED, counted (`PlaneBackStats::rejected` →
+`planeBackRejected`), and the caller falls back to the exact plane tracer from the emission
+— i.e. to exactly what `--disable-cherenkov-curved-table` produces for that photon, never to
+a stale position and never to a silent drop. The table answers only the ~4 % of photons
+whose plane crossing is genuinely within 1 m of the sphere impact (`planeContinuationRefused`
+reports the rest). Telescope aperture accounting (`hitCounter/missCounter/parallelCounter`)
+is now process-level and printed.
+
+**Effect of the fix** (same task, same seed): recorded bunches 38 253 → **66 829**,
+`dropped` 28 574 → **0**, yield 191 274 → **334 163 photons**, identical to the no-table run.
+Photon-by-photon against the exact route: **95.6 % within 1 mm**, 96.5 % within 1 m; the
+remaining 3.5 % are the table-served photons, whose own impact error is 26.2's subject.
+
 
 ### 26.2 Why the sphere table cannot be repaired by better interpolation (D's motivation)
 
@@ -3599,6 +3624,102 @@ absorption switched off. The mechanism is the lever arm: an angular error `dmu` 
 table displaces the impact by `L*dmu/mu`, so at mu = 0.02 and L = 40 km a 4e-6 error in mu
 is already 8 m. No h- or mu-interpolation improvement can beat that at fixed node count,
 because the quantity being interpolated is not what the telescope measures.
+
+**The same lever arm at near-vertical arrival (measured 2026-12-07, E1e7_zen30).** The
+table-served photons of §26.1's configuration arrive at `mu = 0.863-0.876`, i.e. just below
+the table's `muBreak = 0.884966`. Their per-photon A/B (`--cherenkov-trace-ab 2000`, only
+`|tPlane| <= 1 m` photons, so the continuation adds at most a metre):
+
+| quantity | p10 | p50 | p90 | max |
+|---|---|---|---|---|
+| `\|impact_table - impact_legacy\|` | 0.41 m | **11.5 m** | 66.1 m | 131.4 m |
+| `dL/L` | — | 4.1e-03 | — | 4.4e-02 |
+| `dx = x_table - x_legacy` | — | **0.000 m** | — | — |
+| `dy = y_table - y_legacy` | — | -10.0 m | — | — |
+
+`dy / y_legacy` is constant at **-0.27** across every off-axis bin (0-20 m, 20-40 m, 40-70 m,
+70-120 m), i.e. the table's impact is *scaled by 0.73 in the tilt coordinate* while `x` is
+preserved exactly. That is an anisotropic magnification, not a random offset, and it scales
+with the lever arm (3.4 m at 3-5 km emission, 22 m at 12-20 km). **These numbers are the
+pre-fix measurement; the cause is below.**
+
+#### 26.2a ROOT CAUSE (found 2026-12-08): the dispersion reference of the outward block
+
+The factor is **not** in the tilt reconstruction, not in the Hermite derivative scaling and
+not in the `mu < muBreak` branch — those were the first three hypotheses and all three are
+refuted by measurement. It is the table's **`f_phase` (dispersion) form**, and it needs
+`f_phase != 1` to appear at all, which is why every acceptance set (all of which trace with
+`f_phase = f_group = 1`) passed it and why it only ever showed up in a production run.
+
+In the build, the five dispersion columns are traced at `f = 1, 1±eps, 1±2eps` and stored as
+deltas from the `f = 1` base, i.e. `delta_k = (V_k - V_0) - (Ref_k - Ref_0)`. The vacuum
+reference `vacuumD(h, mu)` / `vacuumL(h, mu)` is **f-independent** (it is evaluated at the
+query's own `(h, mu)`, the same `(h, mu)` the columns were traced at, and contains no `n(f)`),
+so `Ref_k = Ref_0` for every `k`. The outward block, however, filled only `Dref[0]`/`Lref[0]`
+and left `Dref[1..4] = Lref[1..4] = 0`, so every stored delta came out shifted by the full
+reference. The lookup adds `sum_k w_k * delta_k` with the four off-centre Lagrange weights,
+and those sum to `1 - L_0(t)` — **not zero** — so the shift survived as
+
+```
+d(f) += (1 - L_0(t)) * vacuumD(h, mu)        L(f) += (1 - L_0(t)) * vacuumL(h, mu)
+t = (f - 1) / f_eps
+```
+
+a term that is exactly zero at `f = 1` and grows with `|f - 1|`. Since `vacuumD` is the ARC,
+which is proportional to the photon's off-axis distance, it is a pure anisotropic
+magnification of the telescope image: `x` is untouched (the arc is the tilt coordinate there)
+and the tilt coordinate is scaled — the "0.73 factor".
+
+Two independent checks pin it:
+
+* a standalone probe that replays the production photons through a freshly built table and
+  compares with an RK4 of the same photon gives `tab - RK4 = 0.000 m` at `f_phase = 1` and
+  **39.0 m** at the photon's own `f_phase = 1.00090`, while the path moves by 78.7 m. The
+  closed forms `vacuumD * (1 - L_0(0.045)) = 15446 * 0.002525 = 39.0 m` and
+  `vacuumL * (1 - L_0(0.045)) = 30900 * 0.002525 = 78.0 m` predict both to three digits;
+* forcing `--cherenkov-tracer rk4` (the fixed-step reference integrator) reproduces the
+  pre-fix statistics *exactly* (`dy/y = -0.2527`, `|dimpact| p50 7.304 m`), so it is not a
+  numerical-integration artefact of the tangent/DOPRI5 path.
+
+**Fix.** `CurvedRayTable::build()` now sets `Lref[q] = Lvq`, `Dref[q] = Dvq` for all five `q`
+in the outward branch, so the stored deltas are the plain traced differences. The on-disk
+build cache is bumped to format **v5** (`CRVRTB5`, `ver = 5`) so a table written before the
+fix is rejected with `wrong magic (older cache format?)` and rebuilt instead of being
+silently reused.
+
+**Post-fix, same task, same seed, same A/B** (`--cherenkov-trace-ab 4000`; the cap is now
+reached because the corrected geometry puts more photons inside the continuation tolerance):
+
+| quantity | pre-fix | post-fix |
+|---|---|---|
+| `dy / y_legacy` (p50) | -0.2525 | **+0.0000** |
+| `\|dimpact\|` p50 / p90 / max | 7.30 m / 52.3 m / 131.4 m | **0.0000 m / 0.0001 m / 0.0004 m** |
+| `dL/L` p50 / max | 4.5e-03 / 1.16 | **0.0 / 9.7e-10** |
+| table-served photons | 2974 | >= 4000 (A/B cap) |
+
+**Regression test.** `tests/modules/testCherenkovPlaneTracerAcceptance.cpp`,
+`"curved-ray table dispersion: impact vs plane tracer at f_phase != 1"`: 30 deg pointing,
+emissions 0.5-15 km off-axis (the production family), a 300-700 nm sweep and the plane
+tracer from the same emission state as referee. It asserts the table-vs-referee impact
+agreement, requires >= 50 rows to be table-answered (so it cannot pass by falling back), and
+carries a non-dispersive control sweep. Measured on the two builds:
+
+| | pre-fix | post-fix |
+|---|---|---|
+| table-served rows | 28 | 133 |
+| max `\|d_impact\|` | **747.7 m** | **0.0 m** |
+| max `\|d_x\|` | **0.0000 m** | 0.0000 m |
+| max `\|dL\|/L` | 7.8e-01 | 2.2e-10 |
+| verdict | 3 CHECKs FAIL | all pass |
+
+The pre-fix row is the "0.73 tilt scaling" reproduced inside a test: the error is entirely in
+the tilt coordinate and `x` is untouched to the last digit, because the spurious term is
+`vacuumD`, the arc.
+
+The `kPlaneBackTolerance_m = 1 m` policy of §26.1 is unchanged and still bounds the table to
+the photons whose plane crossing is genuinely near the sphere impact. A stricter option for
+telescope work remains `--disable-cherenkov-curved-table` (identical to the exact tracer;
+verified bit-for-bit).
 
 ### 26.3 D: tabulate the PLANE crossing (design -- SUPERSEDED by 26.4)
 
@@ -3823,4 +3944,18 @@ as well (mu < ~0.035), roughly a quarter of the photons — and every rejected p
 legacy tau error until W2 is finished.
 
 The cache magic is now `CRVRTB4`, so no stale table can be loaded under the new guard.
+
+**Follow-up (2g-h2n, 2026-12-08): the sub-ground half of the horizon band is NOT worth
+serving from the tangent tracer.** Everything above is about what the *table* can answer. The
+complementary candidate was the exact tracer: `rayTracePlaneTangent` requires the turning
+point to be above the ground, which hands every ray with a sub-ground perigee to DOPRI5. That
+looked like "the stiff half", and it is not: measured on the zen 88 / 119.99 km / 1e7 GeV
+configuration (21 620 gated photons, same seed and radius, only the turning-radius floor
+varied) extending the floor to cover them is a **1.6× regression per photon**
+(7 434 → 12 058 derivative evals/photon, 0.893 → 1.422 ms) because the sub-ground-perigee
+half is the *steep* half, which is not stiff in the ordinary `(r, Phi)` frame at all. The floor
+stays at the ground; `CHER_TANGENT_FLOOR_M` (metres, default −100) remains as a diagnostic.
+Rising photons — emission *below* the dish, the 91 deg case — have `r_t` *above* the ground
+and are served by the shipped code (measured `r_t` +0.32…+0.39 km, 0.026 mm impact agreement
+with DOPRI5), so no change is needed for them either.
 

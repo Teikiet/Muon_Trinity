@@ -450,7 +450,8 @@ namespace {
 
     // ---- recorder (argument 6): counts, radius, heights, path lengths ------
     //  HitRecorder signature: x, y, z, lambda, z_prod, (dir x3), (dir_ground
-    //  x3), time, weight, n_prod, path_length  -- 15 doubles.
+    //  x3), time, weight, n_prod, path_length  -- 15 doubles, plus the emitting
+    //  particle's PDG code (parent_pdg).
     //  The radius is measured from the shifted telescope centre; the chord
     //  length is rebuilt from the photon's own |dir_z|, exactly as the process
     //  does at Cherenkov.inl:2017-2022.
@@ -477,7 +478,7 @@ namespace {
             double const z_prod_m, double /*dir_x*/, double /*dir_y*/, double /*dir_z*/,
             double /*dir_ground_x*/, double /*dir_ground_y*/, double const dir_ground_z,
             double /*time_ns*/, double const weight, double const n_prod,
-            double /*path_length_m*/) {
+            double /*path_length_m*/, int /*parent_pdg*/) {
           ++recorderCalls;
           weightSum += weight;
           double const r = std::hypot(x_m - telescopeX_m, y_m - telescopeY_m);

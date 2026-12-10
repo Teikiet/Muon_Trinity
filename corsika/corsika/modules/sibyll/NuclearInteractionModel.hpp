@@ -10,6 +10,10 @@
 #include <corsika/framework/core/ParticleProperties.hpp>
 #include <corsika/framework/random/RNGManager.hpp>
 #include <corsika/framework/geometry/FourVector.hpp>
+
+#include <corsika/modules/sibyll/DefaultModel.hpp>
+#include <corsika/modules/sibyll/HadronInteractionModel.hpp>
+
 #include <set>
 
 namespace corsika::sibyll {
@@ -24,10 +28,13 @@ namespace corsika::sibyll {
    *
    * @tparam TNucleonModel
    */
-  template <class TNucleonModel>
+  template <typename Nuclib = sibyll23d_nuclib,
+            typename TNucleonModel = HadronInteractionModel<>>
   class NuclearInteractionModel {
 
   public:
+    using sibyll_type = typename TNucleonModel::sibyll_type;
+
     NuclearInteractionModel(TNucleonModel&, std::set<Code> const&);
 
     ~NuclearInteractionModel();

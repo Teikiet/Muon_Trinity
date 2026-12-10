@@ -99,6 +99,113 @@ namespace {
   }
 } // namespace
 
+// ============================================================================
+// 2g-h2n: SUB-GROUND turning points are NOT the mode's domain, and RISING rays are.
+//
+// A ray steeper than the apparent horizon has its turning radius BELOW the ground, and a
+// steep ray is not stiff in the ordinary (r, Phi) frame -- so the regularised (Phi, v)
+// coordinate buys nothing there and costs extra work.  Measured on the zen 88 / 119.99 km
+// / 1e7 GeV runs (same seed, radius and photon count, only the turning-radius floor
+// changed): extending the floor to cover them is a 1.6x REGRESSION per photon
+// (7 434 -> 12 058 derivative evals/photon, 0.893 -> 1.422 ms).  The mode's own domain is
+// the shallow half, which it already serves, so the floor stays at the ground and the
+// sub-ground rays keep going to DOPRI5 via the counted AUTO fallback.
+//
+// RISING photons -- the 91 deg telescope case, where the emission is BELOW the dish -- have
+// r_t ABOVE the ground and must be served by the shipped code.  That is the half of this
+// case that asserts a capability.
+// ============================================================================
+TEST_CASE("Cherenkov tangent-mode tracer: sub-ground refusal and rising rays",
+          "modules,cherenkov") {
+  logging::set_level(logging::level::warn);
+  auto const tab = makeTable();
+  REQUIRE(tab != nullptr);
+
+  // Descending rays whose turning radius is BELOW the ground while the ray still reaches
+  // the dish plane (a long descent from high altitude -- the zen 88 / 30 km population),
+  // and rising rays emitted below the dish (the 91 deg case).  `r_t` is the turning radius
+  // implied by the invariant p = q sin(psi); when it is below the ground the ray descends
+  // monotonically and the ordinary (r, Phi) frame is at its stiffest (1/sqrt(r - r_t)),
+  // which is what the tangent frame exists to remove.
+  std::vector<Ray> const rays = {
+      {"sub_30km_d300", 30000.0, 300000.0, 0.0},  // r_t ~ 24 km below the ground
+      {"sub_30km_d400", 30000.0, 400000.0, 0.0},  // r_t ~ 14 km below the ground
+      {"sub_30km_d500", 30000.0, 500000.0, 0.0},  // r_t ~  8 km below the ground
+      {"rise_1000_d100", 1000.0, 100000.0, 0.0},  // emission 2 km BELOW the dish
+      {"rise_2000_d300", 2000.0, 300000.0, 0.0},  // emission 1 km BELOW the dish
+  };
+
+  using cherenkov::TracerIntegrator;
+  auto const ref = makeProc(tab, TracerIntegrator::DOPRI5, 1.0e7, 1.0e-6);
+  auto const tan = makeProc(tab, TracerIntegrator::TANGENT, 20000.0, 1.0e-3);
+
+  std::printf("\n[CherenkovTangentTracer] sub-ground turning points / rising rays\n");
+  std::printf("  %-16s %5s %5s %12s %14s %12s %12s %12s\n", "ray", "ref", "tan", "r_t-R_km",
+              "impact_mm", "dir", "dL_mm", "dt_ns");
+  double mxImpact = 0.0, mxDir = 0.0, mxL = 0.0, mxT = 0.0;
+  int served = 0, mismatches = 0, servedRise = 0, refusedSub = 0;
+  cherenkov::TangentGeometry const geo(*tab, 1.0);
+  for (auto const& r : rays) {
+    // The turning radius the mode measures heights from (p = q sin(psi) at the emission),
+    // printed as the clearance below the ground: negative = a sub-ground turning point,
+    // which is the population this case exists for.
+    double const rEm = kR + r.h_em;
+    double const dPhi = r.d / kR;
+    std::array<double, 3> const p0{-rEm * std::sin(dPhi), 0.0, rEm * std::cos(dPhi)};
+    std::array<double, 3> const tgt{0.0, 0.0, kRdet};
+    double const chord = std::sqrt((tgt[0] - p0[0]) * (tgt[0] - p0[0]) +
+                                   (tgt[2] - p0[2]) * (tgt[2] - p0[2]));
+    std::array<double, 3> const u{(tgt[0] - p0[0]) / chord, 0.0, (tgt[2] - p0[2]) / chord};
+    double const cosT = u[0] * (p0[0] / rEm) + u[2] * (p0[2] / rEm);
+    double const p = cherenkov::TangentGeometry::invariant(geo.q(rEm), cosT);
+    double rt = 0.0;
+    double const rtKm =
+        geo.turningRadius(p, std::max(1.0, kR - 40000.0), rEm, rt) ? (rt - kR) / 1000.0 : 0.0;
+    Out const a = trace(*ref, r);
+    Out const b = trace(*tan, r);
+    if (a.ok != b.ok) ++mismatches;
+    double const di = (a.ok && b.ok)
+                          ? std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) +
+                                      (a.z - b.z) * (a.z - b.z))
+                          : 0.0;
+    double const du = (a.ok && b.ok) ? std::max({std::fabs(a.ux - b.ux), std::fabs(a.uy - b.uy),
+                                                 std::fabs(a.uz - b.uz)})
+                                     : 0.0;
+    double const dL = (a.ok && b.ok) ? std::fabs(a.L - b.L) * 1e3 : 0.0;
+    double const dt = (a.ok && b.ok) ? std::fabs(a.opt - b.opt) / 299792458.0 * 1e9 : 0.0;
+    if (b.ok) ++served;
+    if (r.name[0] == 'r') {          // rising (emission below the dish)
+      if (b.ok) ++servedRise;
+    } else if (!b.ok) {              // sub-ground turning point
+      ++refusedSub;
+    }
+    mxImpact = std::max(mxImpact, di);
+    mxDir = std::max(mxDir, du);
+    mxL = std::max(mxL, dL);
+    mxT = std::max(mxT, dt);
+    std::printf("  %-16s %5d %5d %12.2f %14.6f %12.2e %12.6f %12.6f\n", r.name, a.ok ? 1 : 0,
+                b.ok ? 1 : 0, rtKm, di * 1e3, du, dL, dt);
+  }
+  auto const ts = tan->tracerStats();
+  auto const rs = ref->tracerStats();
+  std::printf("  tangent:  served %d/%zu | uncertified %zu | %zu accepted / %zu rejected steps | "
+              "%zu derivative evals\n",
+              served, rays.size(), ts.tangentUncertified, ts.accepted, ts.rejected,
+              ts.fEvaluations);
+  std::printf("  dopri5 : %zu rays | %zu accepted / %zu rejected steps | %zu derivative evals "
+              "(same rays, same tolerances)\n",
+              rs.dopriRays, rs.accepted, rs.rejected, rs.fEvaluations);
+  std::printf("  max |impact| %.6f mm | dir %.2e | dL %.6f mm | dt %.6f ns | verdict "
+              "mismatches %d\n",
+              mxImpact * 1e3, mxDir, mxL, mxT, mismatches);
+
+  CHECK(servedRise == 2);     // rising rays: r_t above the ground, served by the shipped code
+  CHECK(refusedSub == 2);     // r_t 3-13 km below the ground: the mode refuses, DOPRI5 answers
+                              // via AUTO; sub_30km_d500 (r_t just ABOVE the ground) is served
+  CHECK(mxImpact <= 1.0e-3);
+  CHECK(mxDir <= 1.0e-7);
+}
+
 TEST_CASE("Cherenkov tangent-mode tracer vs regular DOPRI5", "modules,cherenkov") {
   logging::set_level(logging::level::warn);
   auto const tab = makeTable();

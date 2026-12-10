@@ -29,10 +29,14 @@ namespace corsika::sibyll {
    *
    * The sibyll::InteractionModel is wrapped as an InteractionProcess here in order
    * to provide all the functions for ProcessSequence.
+   *
+   * @tparam Sibyll     the version to choose
    */
-  struct Interaction : public InteractionModel, public InteractionProcess<Interaction> {
+  template <typename Sibyll = sibyll23d, typename Nuclib = sibyll23d_nuclib>
+  struct Interaction : public InteractionModel<Sibyll, Nuclib>,
+                       public InteractionProcess<Interaction<Sibyll, Nuclib>> {
     Interaction(std::set<Code> const& nuccomp, std::set<Code> const& stablehad)
-        : InteractionModel{nuccomp, stablehad} {}
+        : InteractionModel<Sibyll, Nuclib>{nuccomp, stablehad} {}
   };
 
   /**
@@ -40,14 +44,16 @@ namespace corsika::sibyll {
    *
    * The sibyll::NuclearInteractionModel is wrapped as an InteractionProcess here in order
    * to provide all the functions for ProcessSequence.
+   *
+   * @tparam Nuclib     the nuclib struct to choose, e.g. @ref sibyll23d_nuclib
    */
-  template <class TNucleonModel>
+  template <class TNucleonModel, typename Nuclib>
   class NuclearInteraction
-      : public NuclearInteractionModel<TNucleonModel>,
-        public InteractionProcess<NuclearInteraction<TNucleonModel>> {
+      : public NuclearInteractionModel<Nuclib, TNucleonModel>,
+        public InteractionProcess<NuclearInteraction<TNucleonModel, Nuclib>> {
   public:
     NuclearInteraction(TNucleonModel& model, std::set<Code> const& nuccomp)
-        : NuclearInteractionModel<TNucleonModel>{model, nuccomp} {}
+        : NuclearInteractionModel<Nuclib, TNucleonModel>{model, nuccomp} {}
   };
 
 } // namespace corsika::sibyll

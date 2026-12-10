@@ -15,31 +15,32 @@
 #include <corsika/framework/utility/COMBoost.hpp>
 #include <corsika/framework/core/Logging.hpp>
 
-#include <nuclib-public.hpp>
+#include <nuclib23d-public.hpp>
+#include <nuclib23e-public.hpp>
 
 namespace corsika::sibyll {
 
-  template <typename TNucleonModel>
-  inline NuclearInteractionModel<TNucleonModel>::NuclearInteractionModel(
+  template <typename Nuclib, typename TNucleonModel>
+  inline NuclearInteractionModel<Nuclib, TNucleonModel>::NuclearInteractionModel(
       TNucleonModel& hadint, std::set<Code> const& nuccomp)
       : hadronicInteraction_(hadint) {
 
     // initialize nuclib
     // TODO: make sure this does not overlap with sibyll
-    corsika::connect_random_stream("sibyll", ::sibyll23d::set_rng_function);
-    ::sibyll23d::nuc_nuc_ini_();
+    corsika::connect_random_stream("sibyll", sibyll_type::set_rng_function);
+    Nuclib::nuc_nuc_ini_();
 
     // initialize cross sections
     initializeNuclearCrossSections(nuccomp);
   }
 
-  template <typename TNucleonModel>
-  inline NuclearInteractionModel<TNucleonModel>::~NuclearInteractionModel() {
+  template <typename Nuclib, typename TNucleonModel>
+  inline NuclearInteractionModel<Nuclib, TNucleonModel>::~NuclearInteractionModel() {
     CORSIKA_LOGGER_DEBUG(logger_, "nuclear interactions handled by Sibyll n={}", count_);
   }
 
-  template <typename TNucleonModel>
-  inline bool constexpr NuclearInteractionModel<TNucleonModel>::isValid(
+  template <typename Nuclib, typename TNucleonModel>
+  inline bool constexpr NuclearInteractionModel<Nuclib, TNucleonModel>::isValid(
       Code const projectileId, Code const targetId, HEPEnergyType const sqrtSnn) const {
 
     // also depends on underlying model, for Proton/Neutron projectile
@@ -50,10 +51,10 @@ namespace corsika::sibyll {
     unsigned int projectileA = get_nucleus_A(projectileId);
     if (projectileA > getMaxNucleusAProjectile() || projectileA < 2) { return false; }
     return true;
-  } // namespace corsika::sibyll
+  }
 
-  template <typename TNucleonModel>
-  inline void NuclearInteractionModel<TNucleonModel>::printCrossSectionTable(
+  template <typename Nuclib, typename TNucleonModel>
+  inline void NuclearInteractionModel<Nuclib, TNucleonModel>::printCrossSectionTable(
       Code const pCode) const {
     if (!hadronicInteraction_.isValid(Code::Proton, pCode, 100_GeV)) { // LCOV_EXCL_START
       CORSIKA_LOGGER_WARN(logger_, "Invalid target type {} for hadron interaction model.",
@@ -77,15 +78,16 @@ namespace corsika::sibyll {
       for (auto& n : pNuclei) {
         auto const j = get_nucleus_A(n);
         table << " " << std::setprecision(5) << std::setw(8)
-              << ::sibyll23d::nuclib::cnucsignuc_->sigma[j - 1][k][i];
+              << Nuclib::cnucsignuc_->sigma[j - 1][k][i];
       }
       table << "\n";
     }
     CORSIKA_LOGGER_DEBUG(logger_, table.str());
   }
 
-  template <typename TNucleonModel>
-  inline void NuclearInteractionModel<TNucleonModel>::initializeNuclearCrossSections(
+  template <typename Nuclib, typename TNucleonModel>
+  inline void
+  NuclearInteractionModel<Nuclib, TNucleonModel>::initializeNuclearCrossSections(
       std::set<Code> const& allElementsInUniverse) {
 
     CORSIKA_LOGGER_DEBUG(logger_, "initializing nuclear cross sections...");
@@ -128,11 +130,11 @@ namespace corsika::sibyll {
         for (size_t j = 1; j < gMaxNucleusAProjectile_; ++j) {
           const int jj = j + 1;
           double sig_out, dsig_out, sigqe_out, dsigqe_out;
-          ::sibyll23d::nuclib::sigma_mc_(jj, ib, dsig, dsigela, gNSample_, sig_out,
-                                         dsig_out, sigqe_out, dsigqe_out);
+          Nuclib::sigma_mc_(jj, ib, dsig, dsigela, gNSample_, sig_out, dsig_out,
+                            sigqe_out, dsigqe_out);
           // write to table
-          ::sibyll23d::nuclib::cnucsignuc_->sigma[j][k][i] = sig_out;
-          ::sibyll23d::nuclib::cnucsignuc_->sigqe[j][k][i] = sigqe_out;
+          Nuclib::cnucsignuc_->sigma[j][k][i] = sig_out;
+          Nuclib::cnucsignuc_->sigqe[j][k][i] = sigqe_out;
           CORSIKA_LOGGER_TRACE(logger_, "nuc A={} sig={} qe={}", j, sig_out, sigqe_out);
         }
       }
@@ -142,8 +144,9 @@ namespace corsika::sibyll {
     for (auto& ptarg : allElementsInUniverse) { printCrossSectionTable(ptarg); }
   }
 
-  template <typename TNucleonModel>
-  inline CrossSectionType NuclearInteractionModel<TNucleonModel>::readCrossSectionTable(
+  template <typename Nuclib, typename TNucleonModel>
+  inline CrossSectionType
+  NuclearInteractionModel<Nuclib, TNucleonModel>::readCrossSectionTable(
       int const ia, Code const pTarget, HEPEnergyType const elabnuc) const {
     CORSIKA_LOGGER_DEBUG(logger_, "ia={}, target={}, ElabNuc={} GeV", ia, pTarget,
                          elabnuc / 1_GeV);
@@ -161,13 +164,13 @@ namespace corsika::sibyll {
     double const e0 = elabnuc / 1_GeV;
     double sig;
     CORSIKA_LOGGER_DEBUG(logger_, "ReadCrossSectionTable: {} {} {}", ia, ib, e0);
-    ::sibyll23d::nuclib::signuc2_(ia, ib, e0, sig);
+    Nuclib::signuc2_(ia, ib, e0, sig);
     CORSIKA_LOGGER_DEBUG(logger_, "ReadCrossSectionTable: sig={}", sig);
     return sig * 1_mb;
   }
 
-  template <typename TNucleonModel>
-  CrossSectionType inline NuclearInteractionModel<TNucleonModel>::getCrossSection(
+  template <typename Nuclib, typename TNucleonModel>
+  CrossSectionType inline NuclearInteractionModel<Nuclib, TNucleonModel>::getCrossSection(
       Code const projectileId, Code const targetId, FourMomentum const& projectileP4,
       FourMomentum const& targetP4) const {
     CORSIKA_LOGGER_DEBUG(logger_, "projectile: E={}, p3={} \n target: E={}, p3={}",
@@ -200,9 +203,9 @@ namespace corsika::sibyll {
     return sigProd;
   }
 
-  template <typename TNucleonModel>
+  template <typename Nuclib, typename TNucleonModel>
   template <typename TSecondaryView>
-  inline void NuclearInteractionModel<TNucleonModel>::doInteraction(
+  inline void NuclearInteractionModel<Nuclib, TNucleonModel>::doInteraction(
       TSecondaryView& view, Code const projectileId, Code const targetId,
       FourMomentum const& projectileP4, FourMomentum const& targetP4) {
 
@@ -264,9 +267,9 @@ namespace corsika::sibyll {
     double const sigEla = elaCrossSection / 1_mb;
     // sample number of interactions (only input variables, output in common cnucms)
     // nuclear multiple scattering according to glauber (r.i.p.)
-    ::sibyll23d::nuclib::int_nuc_(kATarget, projectileA, sigProd, sigEla);
+    Nuclib::int_nuc_(kATarget, projectileA, sigProd, sigEla);
 
-    auto& cnucms_ = *::sibyll23d::nuclib::cnucms_;
+    auto& cnucms_ = *Nuclib::cnucms_;
 
     CORSIKA_LOGGER_DEBUG(logger_,
                          "number of nucleons in target           : {}\n"
@@ -295,8 +298,7 @@ namespace corsika::sibyll {
     // input: target A, projectile A, number of int. nucleons in projectile, impact
     // parameter (fm) output: nFragments, AFragments in addition the momenta ar stored
     // in pf in common fragments, neglected
-    ::sibyll23d::nuclib::fragm_(kATarget, projectileA, nIntProj, impactPar, nFragments,
-                                AFragments);
+    Nuclib::fragm_(kATarget, projectileA, nIntProj, impactPar, nFragments, AFragments);
 
     // this should not occur but well :)  (LCOV_EXCL_START)
     if (nFragments > (int)getMaxNFragments()) {
@@ -308,7 +310,7 @@ namespace corsika::sibyll {
     CORSIKA_LOGGER_DEBUG(logger_, "adding nuclear fragments to particle stack..");
     // put nuclear fragments on corsika stack
 
-    auto& fragments_ = *::sibyll23d::nuclib::fragments_;
+    auto& fragments_ = *Nuclib::fragments_;
     for (int j = 0; j < nFragments; ++j) {
       CORSIKA_LOGGER_DEBUG(logger_, "fragment {}: A={} px={} py={} pz={}", j,
                            AFragments[j], fragments_.ppp[j][0], fragments_.ppp[j][1],

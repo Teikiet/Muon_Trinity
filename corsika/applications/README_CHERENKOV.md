@@ -17,6 +17,9 @@ formats:
 `muon_cherenkov_3d.cpp` adds, on top of the shared Cherenkov machinery:
 
 * a **projection-mode driven stopping plane** (ground / shower-axis / telescope),
+* an **exact curved-ray tracer** for the `telescope`/`shower` planes
+  (`--cherenkov-tracer`: adaptive DOPRI5 with a regularised tangent branch, AUTO by
+  default), qualified to a 1.33 mm worst case on the reference ray set (§13.3),
 * **global (telescope-centred) particle output** via `ObservationPlane::setGlobalOutput`,
 * **primary injection overrides** (position and/or direction of the primary,
   decoupled from the nominal detector geometry) plus an
@@ -50,6 +53,7 @@ Feature matrix (`X` = present, `-` = absent):
 | `--cherenkov-projection` (ground/shower/telescope) | X | X | X |
 | Dispersion / curvature / absorption options | X | X | X |
 | Curved-ray table, default for eligible curved-ground rays (`--disable-cherenkov-curved-table`) | X | X | X |
+| Exact plane tracer (`--cherenkov-tracer*`: DOPRI5 / tangent / AUTO) | X | - (runs the RK4 reference) | - (runs the RK4 reference) |
 | Telescope position correction | X | X | X |
 | Stopping plane follows the projection mode | X | - | - |
 | Global particle output (`setGlobalOutput`) | X | - | - |
@@ -260,8 +264,9 @@ group (not in a dedicated group), and they are inert unless
 | `--telescope-radius` | 100.0 m | telescope aperture radius (used by `telescope` projection) |
 | `--telescope-azimuth` | -1.0 deg | telescope pointing azimuth (0=+x, 90=+y, 180=-x, 270=-y); `-1` = use the shower azimuth |
 | `--telescope-zenith` | -1.0 deg | telescope pointing zenith (0=down, 90=horizontal, 180=up); `-1` = use the shower zenith |
-| `--atmosphere-file` | absolute path, see below | atmospheric model file (`Alt[km] rho thick n-1`) |
+| `--atmosphere-file` | absolute path, see below | atmospheric model table (`Alt[km] rho thick n-1`) used for **both** the air density (particle transport) and the refractive index (Cherenkov photons) |
 | `--disable-dispersion` | off | disable wavelength-dependent group-velocity dispersion (benchmarking) |
+| `--cherenkov-wavelength-range` | `300 900` nm | Cherenkov production wavelength range; provide `MIN MAX` in nm |
 | `--enable-curvature` | off | curved photon-path correction for large zenith angles (> 60 deg) |
 | `--disable-cherenkov-curved-table` | off | use the legacy curved-ray tracer instead of the `CurvedRayTable` lookup. Only affects **eligible** curved-ground rays (curvature enabled, ground projection, no absorption, refractive-index table present and covering the ray); the table is the default for those. See §13.2. |
 
@@ -296,6 +301,14 @@ group (not in a dedicated group), and they are inert unless
 | `--disable-cherenkov-fast-timing` | off | disable the closed-form straight-line timing path and use the legacy 10–100-segment loop (validation reference). |
 | `--cherenkov-profile` | off | enable the per-step Cherenkov profiler; prints `Cherenkov profile: total=… production=… bunchloop=… bunches=… recorded=…` at the end of the run. |
 | `--cherenkov-timing-segments` | 0 | fixed integration-segment count for the non-fast timing path (0 = heuristic). Use e.g. `10000` as a high-resolution validation reference. |
+| `--cherenkov-tracer` | `auto` | integrator for the **exact plane tracer** used by `telescope`/`shower` projection (§13.3): `auto` = try the tangent solve, fall back to `dopri5` for the same ray when it refuses (a counted fallback, so no ray is lost); `dopri5`; `tangent` (diagnostic only — regularised turning-point coordinates, non-turning rays are dropped); `rk4` (fixed-step reference and fallback). |
+| `--cherenkov-tracer-max-step` | 20000 m | maximum adaptive step for the `dopri5` branch. `0` = the RK4 heuristic caps (`H_local/20`, 1000 m, plus the radial cap), which reproduces the RK4 step pattern but not its cost. |
+| `--cherenkov-tracer-atol-pos` | 1e-9 m | absolute **position** tolerance per component for the dopri5 error control (§13.3 for the measured basis of this default). |
+| `--cherenkov-tracer-atol-dir` | 1e-15 | absolute **direction-cosine** tolerance for the dopri5 error control. |
+| `--cherenkov-tracer-atol-optical` | 1e-10 m | absolute group-path (`Sigma`) tolerance for the dopri5 error control. |
+| `--cherenkov-tracer-impact-budget` | 0 (off) | when > 0, a step is shortened until the error **projected onto the target plane** fits that ray's share of this budget, so the hit error is bounded by the budget instead of by whatever `1/(n·u)` the geometry applies. Intended for shallow/grazing rays (§13.3). |
+| `--cherenkov-tracer-reland-crossing` / `--cherenkov-tracer-no-reland-crossing` | on | re-integrate the step containing the surface crossing so it **ends on the plane**, and take the 5th-order state as the hit instead of the quartic interpolant (§13.3). |
+| `--cherenkov-uniform-emission` | off | A/B switch for the emission-**point** sampling (§11.6): place every bunch uniformly along the tracking step (pre-fix behaviour) instead of drawing its position from the yield-weighted distribution. The step total, the Poisson draw and the bunch weights are identical either way; only the altitude distribution of the light changes. Use only to reproduce runs made before the fix. |
 
 ### 6.8 Default `--atmosphere-file` and shipped data
 
@@ -650,11 +663,21 @@ For CSV, the header written is:
 
 ```
 x_m,y_m,z_m,wavelength_nm,z_production_m,dir_x,dir_y,dir_z,
-dir_ground_x,dir_ground_y,dir_ground_z,time_ns,weight,n_minus_1,path_length_m
+dir_ground_x,dir_ground_y,dir_ground_z,time_ns,weight,n_minus_1,path_length_m,
+parent_pdg
 ```
 
 The `n_minus_1` column is stored as `n_prod - 1.0` (the refractive-index surplus
-at the production point).
+at the production point). The trailing `parent_pdg` column is the **PDG code of
+the emitting (parent) charged particle** of the bunch - e.g. `13`/`-13` for a
+muon, `-11`/`11` for an electron/positron, `22` for a photon-induced electron.
+It is appended last so that the first 15 columns keep their existing indices.
+The eventio path does not carry it: the CHASM photon-bunch record is fixed at 8
+floats (see §19.5).
+
+The `time_ns` column holds the **absolute** arrival time (ns since primary injection,
+~4e5 ns for a 120 km injection height) and is written with 10 significant digits, i.e.
+~1e-4 ns there; the remaining columns use the stream default of 6. See §19.9.
 
 The eventio header is pre-filled with the **nominal** shower and telescope
 parameters:
@@ -679,11 +702,11 @@ are selected at run time:
 * **eventio recorder** - converts meters to cm for `(x, y, zem)`, keeps
   `cx=dir_x`, `cy=dir_y`, `time_ns`, `weight` (= no. of photons in the bunch)
   and `wavelength_nm`, and pushes them into the writer via `add_photon(...)`.
-* **CSV recorder** - writes the 15 columns above, one line per bunch.
+* **CSV recorder** - writes the 16 columns above, one line per bunch.
 
 Both increment `cherenkovHitCount`. Unused variables (`z_m`, `dir_z` and the
-ground-direction components, `n_prod`, `path_length_m`) are cast to `void` in
-the eventio path to suppress warnings.
+ground-direction components, `n_prod`, `path_length_m`, `parent_pdg`) are cast to
+`void` in the eventio path to suppress warnings.
 
 > **Caveats:**
 > * `cherenkovHitCount` is **cumulative over all showers**; the per-shower log
@@ -692,6 +715,11 @@ the eventio path to suppress warnings.
 > * Both output paths accumulate **all** showers into a single file: the CSV has
 >   no event column, and the eventio writer merges every shower's bunches into
 >   one `EventHeader`/`TelescopeData`/`EventEnd` record (see §19.8).
+> * **Time precision.** The eventio bunch `time` field is a 32-bit float, so it holds
+>   the arrival time *relative to* a per-event reference recorded in the
+>   `ArrayOffsets` `time_offset` word (absolute time = `time_offset + time`). The CSV
+>   `time_ns` column holds the absolute value and is printed with 10 significant
+>   digits. See §19.9.
 
 ### 11.4 Projection mode
 
@@ -730,13 +758,58 @@ telBasisX = ( -sin(az),           cos(az),          0.       );  // in-plane x-a
 `telescope` stopping plane and as the **origin of all particle output
 coordinates** (§15.2).
 
+### 11.6 Emission-point sampling inside a tracking step (yield-weighted)
+
+`CherenkovProcess::doContinuous()` splits each tracking step into sub-intervals
+(10 in the dispersion branch, 20 otherwise) and integrates the photon yield
+`dN/ds ∝ 2πα q² sin²θ(z,λ)/λ²` over them. The *sum* of those sub-interval yields is
+the step's expected photon number `nPhotonsMean`, which is Poisson-drawn and
+converted into `nBunches = ⌊N/fBunchSize⌋` bunches of weight `N/nBunches`.
+
+**The emission point of a bunch is drawn from that same distribution**: the
+sub-interval is selected with probability proportional to the light produced inside
+it, then the position inside the sub-interval is uniform. This is what
+`CherenkovProcess::setYieldWeightedEmission(true)` (the default) does; the resulting
+emission follows the production profile `∝ n(z)-1 ∝ ρ(z)` at the resolution of the
+quadrature, **whatever the length of the tracking step**.
+
+`--cherenkov-uniform-emission` restores the pre-fix behaviour, which placed every
+bunch at `posPre + displacement·U(0,1)`, i.e. uniformly along the whole step. That is
+only equivalent when a step spans a small density range. It is *not* equivalent in
+this application:
+
+* the atmosphere is built by `create_interpolated_atmosphere()` →
+  `addInterpolatedLayer()`, which creates **one single volume node** for the whole
+  0–120 km profile (no layer boundaries for the transport to cross),
+* a 100 TeV muon's step is limited only by the randomly sampled hard-interaction
+  depth (PROPOSAL EM cascade: 0–8 per event) and by the distance to the stopping
+  plane, because the magnetic step limit is inert (gyroradius ≫ 1e9 m → straight
+  tracking) and PROPOSAL's 10 %-energy-loss limit is ≫ 10³ km,
+* so a step can span ~117 km, and a uniform placement then smears the light over the
+  whole atmosphere: the **total** stays right (the weights come from the step
+  integral), but the altitude distribution becomes a lottery that changes with the
+  seed. With a 15 m aperture at 2944 m, which only accepts `(h-h_obs)·θ_C(h) < 15 m`
+  (i.e. `h ≲ 3.7 km` or `h ≳ 68 km`), the recorded yield then varies by more than an
+  order of magnitude between seeds — measured: 1 660 … 26 844 photons/event against a
+  CORSIKA 7 value of 26 504 ± 8.
+
+Both modes leave `nPhotonsMean`, the Poisson draw, `nBunches` and the per-bunch
+weight untouched, so switching is a pure A/B on the *placement* of the light. The
+per-step sub-interval yields are not written to any output; they are used only for
+this draw.
+
 
 ---
 
 ## 12. Atmosphere table loading and cubic spline
 
-The file `--atmosphere-file` supplies altitude-resolved `n-1` values (rows
-`# Alt[km] rho thick n-1`; `#`-prefixed or empty lines skipped). The data is:
+The file `--atmosphere-file` is a single atmospheric model: `media::AtmosphereTable`
+reads it (rows `# Alt[km] rho thick n-1`; `#`-prefixed or empty lines skipped) and
+`media::create_interpolated_atmosphere` builds the **air density used by the particle
+transport** from the `rho` column, while the `n-1` column drives the Cherenkov photons.
+There is no second, independent density model (the CORSIKA 7 `USStdBK` 5-layer
+atmosphere is no longer used by `muon_cherenkov_3d`). The table's highest altitude is
+also the validity top for `--injection-height`. For the refractive index the data is:
 
 1. **Sorted** by altitude (explicit `std::sort` by index).
 2. `ln(n-1)` is precomputed (values `<= 1e-10` clamped to `log(1e-10)` to avoid `log(0)`).
@@ -847,29 +920,140 @@ lookup to a bicubic Hermite interpolation, paying a one-off build instead.
 **Eligibility.** One predicate, evaluated in `CherenkovProcess::traceCurvedGround`:
 
 ```
-enableCurvature_ && enableCurvedTable_ && projection mode == Ground
-  && !(absorption enabled)          // curved-path absorption is deferred
+enableCurvature_ && enableCurvedTable_ && (projection mode == Ground || == Telescope)
   && refractiveIndexTable_ valid    // the table is built from it
-  && coverage: [r_obs, r_obs + 120 km] within [zMin(), zMax()]
+  && coverage: [r_obs, r_obs + hTop] within [zMin(), zMax()],  hTop = min(120 km, zMax() - r_obs)
 ```
 
 Every ineligible ray - and every ray the table *rejects* - goes through the
-**unchanged** legacy tracer. Plane projection (`rayTraceSphericalToPlane`) is not
-affected. The table is built lazily, once per process, under a `once_flag`; copies
-of `CherenkovProcess` share one table and one counter set. If the refractive-index
-table does not cover the sampled interval the table is not built at all and the
-reason is logged: the RI table clamps below `zMin()` and extrapolates above
-`zMax()`, so a mismatch must not silently build.
+**unchanged** legacy tracer.
+
+**Telescope projection is a different question.** The table answers where the ray crosses
+the *sphere* `r = r_obs`; a telescope needs the crossing of its *plane*. The two coincide
+only when the plane lies within `kPlaneBackTolerance_m = 1 m` of the table's sphere impact,
+so the table's state is used as a launch point for the certified plane tracer of **13.3**
+only inside that tolerance. Farther behind, the crossing is refused
+(`planeContinuationRefused`, `planeBackRejected`) and the photon takes the exact plane tracer
+from the emission - identical to `--disable-cherenkov-curved-table`, never a stale position
+and never a silent drop. On the 30 deg / telescope configuration that means the table serves
+~4 % of photons and the rest are exact; before this guard the code accepted the phantom
+crossing for 96 % of them, which moved 43 % of the photons outside the aperture and
+displaced the survivors by up to 1.5 km (see
+`modules/cherenkov/diagnostics/b_table/README.md` §26.1-26.2 for the measurement and for the
+remaining table-side impact error of the ~4 % it still answers).
+
+**Dispersion (`f_phase != 1`).** The table stores its `f_phase` dependence as five traced
+columns (`f = 1, 1±eps, 1±2eps`) held as deltas from the `f = 1` base. The outward block filled
+the vacuum reference only at the base node, so every stored delta was shifted by the full
+reference and the lookup added `(1 - L_0(t)) * vacuumD(h, mu)` to the arc — exactly zero at
+`f = 1` and proportional to the off-axis distance away from it. That is §26.2's "0.73 tilt
+scaling": up to 131 m of impact error for the ~4 % of photons the table answers in the 30 deg /
+telescope configuration, and invisible to every acceptance set because all of them trace with
+`f = 1`. Fixed on 2026-12-08 (`CurvedRayTable::build`, the reference is now filled at all five
+`f`-nodes); the same production A/B now agrees with the exact plane tracer to 0.4 mm worst case
+and 1e-9 in path. **The on-disk table cache format is now v5** (`CRVRTB5`, `ver = 5`): a table
+written before the fix is rejected (`wrong magic (older cache format?)`) and rebuilt, so an
+existing `--cherenkov-table-cache` directory is rebuilt once. Regression case:
+`testCherenkovPlaneTracerAcceptance`, `"curved-ray table dispersion: impact vs plane tracer at
+f_phase != 1"` (off-axis emissions, 300-700 nm sweep, plane tracer as referee).
+
+The table is built lazily, once per process, under a `once_flag`; copies of `CherenkovProcess`
+share one table and one counter set. If the refractive-index table does not cover the sampled
+interval the table is not built at all and the reason is logged: the RI table clamps below
+`zMin()` and extrapolates above `zMax()`, so a mismatch must not silently build.
 
 **Accounting.** `CherenkovProcess::curvedTableStats()` separates five classes,
 which satisfy by construction:
 
 ```
 total = bypassed + attempted
-attempted = hits + sum(rejected)
+attempted = hits + sum(rejected) + planeContinuationRefused
 sum(rejected) = legacyFallbackSucceeded + legacyFallbackFailed
 finalDrop = bypassedLegacyFailed + legacyFallbackFailed
 ```
+
+A Telescope `Hit` whose plane continuation is refused is counted in
+`planeContinuationRefused`, **not** in `rejected[]`, and goes to the legacy fallback like a
+rejection. Telescope aperture accounting (`telescopeAcceptanceStats()`: recorded, dropped,
+outside the dish radius, parallel to the plane) is reported once per run - it used to be
+function-local and unprinted, which is how a 43 % photon loss stayed invisible.
+
+**Refused-continuation modes and their provenance (2026-12-09).**
+`--cherenkov-plane-back-step off|step|hybrid|auto|diag` (default `off`) decides what a refused
+continuation may do, and `traceCurvedGround` now reports **which route answered** so the
+aperture test can attribute every accept/cut to it:
+
+* `off` - the exact tracer from the emission decides (unchanged, and the no-op gate).
+* `step` - the one-step curvature-corrected propagation (`advanceStateToPlane`), budget-gated.
+* `hybrid` - the **certified integrator is seeded with the table's own sphere state and `-u`**
+  and walks backward to the plane. Geometric optics is reversible, so the same curve is
+  followed with no parabolic walk approximation: the cases the step must refuse (walks up to
+  211 km) are served. The backward stretch is *subtracted* from the table's path/tau.
+* `auto` - the provable pre-cut first, then hybrid, then step.
+* `diag` - serves **nothing** (production-identical by construction) and A/Bs both candidates
+  against the exact tracer that is running anyway, on the real photons.
+
+New counters (all printed): `recordedRefused` / `apertureCutRefused` (the photons whose plane
+continuation was refused, were re-traced exactly, and were recorded anyway - the *entire*
+prize of a better continuation), `refusedRouteDropped`, hybrid calls/served/failed/longest
+walk, the diag error/time maxima and the well-conditioned (`|u.n| >= 0.99`) subset, the
+pre-cut fired/false-cut/smallest-bound, and log-binned histograms of the walk `|t| ~ |d0/s0|`
+and of the sphere state's in-plane offset.
+
+Measured (`corsika_band_test/results.md`, 2026-12-09, 15 m aperture).
+**At the production wavelength range (300-700 nm, 88 deg, 1.65 M photons) the refused route
+carries HALF the recorded light: 2697 of 5401 recorded photons** (narrow band: 45 of 71 at
+88 deg, 20 of 67 at 89 deg). So the continuation question is physics, not only cost -- and the
+`off` mode is a **byte-identical no-op** there (`dump.txt` and `cherenkov_hits.dat` compare
+equal to the baseline). The hybrid serves 76 % of the refusals at 88 deg against the step's
+13 %, with a worst impact error of 4.93 cm (mean 2.52 cm, none above 5 cm) - but its
+**arrival time is off by up to 62.5 us** (mean 49.5 ns) where the step's is 0.094 ns, because a
+position that matches to centimetres can still carry a path length that is kilometres wrong
+(18.7 km at a 211 km walk). The one-step's error on its much shorter walks is comparable
+(3.51 cm), which points at the table's **grazing launch state**, not at either walk, as the
+residual. **The conditioning hypothesis is dead**: the `|u.n| >= 0.99` subset contains 2293 of
+the 2293 served photons and the error is unchanged there, so no `|u.n|` gate can rescue the
+timing. The pre-cut is **inert** in this geometry (fired 0 times; smallest bound -11.9 m at
+88 deg): the sphere state's in-plane offset (1-10 km) and the transverse allowance
+`|t|*sqrt(1-s0^2)` (~7 km at a 200 km walk) are the same order, so no bound can be proved - the
+`rho - |tPlane|` form applies to the ground-plane geometry (`delta = rho^2/2R`), not to a
+telescope-axis normal. **Nothing is enabled by default.**
+
+**Where the hybrid's error actually lives (Phase A2 probe, `diag`).** A second exact trace per
+refused photon, from the emission to a plane *parallel* to the telescope plane but through the
+table's own impact point, lands on that point to 3.55 cm (which validates the probe) and splits
+the 18.7 km path error in two:
+
+| quantity | mean | max |
+|---|---|---|
+| launch state: position | 1.76 cm | 3.55 cm |
+| launch state: direction | 8.5e-8 rad | 2.35e-7 rad |
+| table's stored path vs exact to the same state | +636.6 m | 498 800 m |
+| reversed walk vs exact X_t->plane stretch | -114 700 m | 871 000 m |
+| table `geometric_path` vs the straight chord | -- | 1.209 m |
+
+So (i) the table's stored `geometric_path_m` is **the chord, not the arc** (within 1.2 m of the
+straight line) and is up to 499 km short for a ray that skims the observer's sphere; (ii) the
+reversed walk is up to 871 km long in a heavy tail; (iii) the two errors *cancel* to 18.7 km,
+which is why the impact stays at 4.9 cm while the time explodes. The refused photons are **not**
+at a grazing arrival angle (all 2332 probe rows have mu >= 0.1) -- what grazes is the *tangency
+to the observer's sphere* (`u.r_hat ~ 0.035`), and the path length is hypersensitive there, so no
+continuation from a tabulated state can carry the arrival time. **The hybrid is therefore closed
+as a fix**: the refused photons need the full integration from the emission, and the cost lever
+is the existing tangent (turning-point) solver, which currently refuses 308 502 of 407 943 rays.
+
+**Correction (two-leg test, same session).** The 871 km was a **diagnostic artefact**: the same
+leg integrated from the table's state and from the **exact** state at the same point agrees to
+**18.73 km worst / 14.8 m mean, with only 2 photons above 1 km** (89 deg: 16.6 km / 2.8 m / 4
+rows), and the exact-state leg lands on the exact plane crossing to **0.2-2.5 mm**. The two legs
+are mutually consistent; the outlier was the forward-difference reference (two long forward
+traces on far-off-axis photons). So the hybrid's entire path error is the **launch state**, with
+the magnitude set by the grazing amplification `dL/dDelta = sqrt(2R/Delta)`: ~84 m/m at
+Delta ~ 1.8 km (1.76 cm -> ~1.5 m, matching the 14.8 m mean) rising to ~10^5-10^6 m/m for the
+shallowest dips (3.55 cm -> the 18.7 km tail). Passing the 1 ns gate at those dips would need the
+table's state to micrometres. The exact route's own timing was verified against a fixed-step
+`--cherenkov-tracer rk4` on the same recorded photons: **max |d optical path| = 3.65e-5 m**.
+
 
 `rejected[]` is indexed by `CurvedRayTable::Status` (`grazing`,
 `dispersion-out-of-range`, `upgoing`, `beyond-critical`, `above-table`,
@@ -942,6 +1126,341 @@ because it also computes the dispersion factors. A full-event benchmark
   therefore have disabled absorption for ground+curvature runs. Do not cherry-pick
   the ownership change without the sign fix.
 * The flat-Earth `z - R_earth` approximation of 13.1 applies unchanged.
+
+**The grazing-clearance band governs the INWARD block only, and post-fix 400 m is the
+default.** `CurvedRayTable::trace` applies `kGrazingClearance_m` inside `if (i < i0_)`, i.e.
+to photons emitted *below* the observation level — the rising population of the 91 deg /
+Earth-skimming case. Downward photons are not guarded by it at all (they are answered down to
+`muMin = 2e-4`).
+
+The old 2400 m came from a **pre-fix** cliff (1.05 m at mu 0.029-0.030 down to 0.006 m above
+mu 0.040) that was measured *through* the telescope-mode continuation and *with* the
+dispersion-reference bug present — and that bug scaled with the arc, which is largest at
+grazing, so the cliff was mostly the bug. Re-measured on a real 91 deg configuration (upgoing
+muon, `--zenith 91 --injection-height 2500`, 2878 photons, cached table) against the **fully
+exact** route (`--disable-cherenkov-curved-table`, same seed), matching every hit by its
+emission state:
+
+| band | table hits (inward) | derivative evals | max \|d impact\| | max \|d time\| |
+|---|---|---|---|---|
+| 2400 m (old) | 814 | 2 445 702 | 0.014 cm | 0.0003 ns |
+| 1000 m | 1285 | 1 979 074 | — | — |
+| **400 m (default)** | **1406** | **1 795 286** | **0.014 cm** | **0.0013 ns** |
+| 100 m | 1406 | 1 795 286 | 0.014 cm | 0.0013 ns |
+| 10 m | 1406 | 1 795 286 | 0.014 cm | 0.0013 ns |
+
+All four settings record the **same 2878 photons with the same total weight**, and the impact
+agreement with the exact route is **0.14 mm / 1.3 ps** at every one of them — a ~350x margin
+on the 5 cm requirement. The band is non-binding below ~400 m for this population, so 400 m
+buys the full **-27 % in derivative evaluations** (and +73 % photons served by the table)
+while staying 6x more conservative than 100 m.
+
+The inward block's own accuracy was also verified against a converged RK4 (production
+`atmprof6` profile, ds = 25 m): 0.9 mm at mu = 0.009 (emission 100 m below the dish), 1.6 mm
+at mu = 0.015 (500 m below), 0.5 mm at mu = 0.045 (1000 m below). A frozen 91 deg acceptance
+set (upward / horizontal / downward, mu <= 0.05, independent referee) is still the next step;
+`--cherenkov-grazing-clearance` remains the knob (0 = structural guard only).
+
+**Zenith sweep: the band is provably inert for downward geometry, and bites only just above
+the horizon crossing.** A SLURM array (`corsika_band_test/`, 19 tasks, `--telescope-radius 15`,
+`--cherenkov-wavelength-range 398 402` as the validated ~76x cheaper proxy, 1e7 GeV muon, seed
+719642943, cached table, one event per point) swept 2400 m vs 400 m and, for every point, the
+same configuration with `--disable-cherenkov-curved-table` as the exact reference:
+
+| zenith | geometry (injection) | inward table hits 2400 -> 400 | grazing rejected 2400 -> 400 | derivative evals / gated photon 2400 -> 400 (exact) | max \|d impact\| | > 5 cm |
+|---|---|---|---|---|---|---|
+| 88 | downward (119 990 m) | 0 -> 0 | 0 -> 0 | 8083.7 -> 8083.7 (10520.2) | 0.000 cm | 0 / 71 |
+| 89 | downward (119 990 m) | 0 -> 0 | 0 -> 0 | 16389.4 -> 16389.4 (17801.0) | 0.000 cm | 0 / 67 |
+| 90 | downward (119 990 m) | 0 -> 0 | 23 of 56 590 | 14 758.7 (15 193.7), band 400 only | 0.000 cm | 0 / 71 |
+| 91 | rising (2 500 m) | 209 -> **330** | 343 -> 169 | 229.0 -> **178.0** (249.4) | 0.000 cm | 0 / 69 |
+| 92 | rising (2 500 m) | 333 -> 333 | 303 -> 31 | 201.8 -> 201.8 (241.7) | 0.000 cm | 0 / 71 |
+| 93 | rising (2 500 m) | 312 -> 312 | 20 -> 20 | 111.9 -> 111.9 (153.0) | 0.000 cm | 0 / 70 |
+
+* **Downward (88, 89, 90 deg): the band is never read.** The route line reports
+  `table hits N (above N, below 0)` — the **inward block is empty**, so `kGrazingClearance_m`
+  (applied inside `if (i < i0_)`) cannot matter. Every counter is bit-identical between 2400 m
+  and 400 m: 88 deg `gate 5014, hits 1964, refused 3037, dropped 705, evals 40 531 442,
+  yield 71 bunches / 356.4`; 89 deg `gate 13978, hits 2397, refused 6046, dropped 4964,
+  evals 229 090 532, yield 67 / 336.1`. The earlier "88 deg did not move" is therefore
+  **structural, not a tuning problem** — no band value can change a downward run.
+* **The band bites only at 91 deg**, the configuration that sits just above the horizon
+  crossing: +58 % inward table hits, -22 % evals/photon, -19 % of the *per-ray* tracing time
+  (0.027 s -> 0.022 s once the one-off table preparation is taken out), identical yield.
+  At 92 deg and 93 deg it is **non-binding for the tracer**: the rays it would newly admit are
+  exactly the ones the plane-continuation test refuses anyway (92 deg: 303 - 31 = 272 = 334 - 62),
+  so the tracer output is byte-identical (`416 dopri5 / 282 tangent`, `steps 10169 / 12312`,
+  same evals) and the band merely moves the rejection from the `grazing` counter to the
+  `plane continuation refused` counter.
+* **Accuracy: 0.000 cm in all six geometries** (max \|d impact\| at or below the dump's printed
+  resolution, 0 photons above 5 cm, all recorded hits matched against the fully exact route) —
+  far inside the 5 cm budget, and consistent with the 0.14 mm measured on the larger 91 deg set
+  above.
+* **What actually costs time in the downward geometry is the plane continuation, not the band.**
+  At 89 deg 6046 of 13 978 gated photons are refused and 4964 are dropped; at 90 deg
+  (a horizontal muon at 120 km — a degenerate geometry whose muon never descends to the dish)
+  26 504 of 56 590 are refused. That, not `--cherenkov-grazing-clearance`, is the lever there.
+* **The narrow-band proxy hides nothing at 88 deg:** the same configuration with the production
+  300-700 nm range (`--telescope-radius 15`, 384 619 gated photons, 76x the proxy) gives
+  `table hits 154 089 (above 154 089, below 0)`, `grazing` **3**, 229 420 plane-continuation
+  refusals (60 % of gated), 3 063 430 965 evals and 5401 bunches / 27 007.7 — **identical between
+  2400 m and 400 m**, with the 5401 recorded hits matching each other to 0.000 cm.
+* **`Cascade (EAS.run) time` now excludes the ray-tracing loop.** The photons are produced and
+  traced per tracking step, i.e. *inside* `EAS.run()`, so the raw timer carried the tracer with
+  it: at 89 deg the tracing was **99.75 %** of the reported 33.9 s (net cascade 0.084 s). The
+  line now reads
+  `Cascade (EAS.run) time: A s (B% of total) [ray tracing T s excluded, of which table preparation P s; raw EAS.run() R s]`
+  with `A = R - T`, where `T` is accumulated by the Cherenkov module (`rayTraceSeconds()`,
+  always on -- two steady_clock reads per traced ray) over `traceCurvedGround`: gate,
+  geometry-table lookup, exact-tracer fallbacks and the plane continuation, plus its one-off
+  table preparation (`rayTraceTablePrepSeconds()`: the cache load or build). Photon production,
+  the travel-time integral and the recorder are **not** excluded -- they stay in the cascade time
+  and are broken out separately by `--enable-cherenkov-profile`.
+* **One-step plane propagation for the refused backward continuations**
+  (`--cherenkov-plane-back-step`, off by default). The table answers for the r = r_obs
+  **sphere**; telescope mode needs its **plane**, and when the plane lies behind the sphere
+  impact the certified tracer refuses (88 deg production: 47 % of gated photons, min
+  `tPlane = -205 km`) and the photon is re-traced exactly from its emission -- ~99 % of the
+  tracer time. The new path advances the SAME launch state to the plane with one
+  curvature-corrected step, `p(L) = p0 + L u0 + 0.5 L^2 a0` with `a = kappa (r_hat - (u.r_hat) u)`
+  (kappa shared with the tracers), solves the crossing as a quadratic in L, re-solves with kappa
+  at the predicted midpoint, and serves the step only when the distance between the two impact
+  points is inside `--cherenkov-plane-back-budget` (default 1e-3 m). Measured at 88 deg
+  (R = 15 m, narrow band, seed 719642943, cached table):
+  **403 of 3037 refusals served** (1964 -> 2367 table hits, refusals 3037 -> 2634), tracing
+  **-22 %**, and the recorded yield **bit-identical** (71 bunches / 356.4). At 89 deg: 200 of
+  6046 served, yield identical (67 / 336.1). Per-hit dump against the fully exact route:
+  **max |d impact| 0.000 cm at 88 deg**, **2.602 cm at 89 deg**, 0 photons above 5 cm, Δtime
+  <= 0.57 ns.
+* **The step's own estimate bounds the step, not the table it starts from.** Tightening the
+  budget 10x (1e-3 -> 1e-4) halved the served count (226 / 120) but left the 89 deg error at
+  2.602 cm unchanged: at grazing mu the residual is the table's own launch-state error, which
+  the refusal mechanism normally hides by re-tracing exactly. At 88 deg that inherited error is
+  zero (0.000 cm), so the path is a clean win there; at 89 deg it spends 2x of the 5 cm margin
+  for ~3 % of the refusals, which is why the flag stays **off by default** and the frozen
+  up/horizontal/down acceptance set (mu <= 0.05) must be re-run before enabling it.
+* **Regression found and fixed by the A/B:** the first wiring let a served step fall through
+  into the Ground-mode recording branch, which scored the stale sphere position a second time
+  (hits 2770 vs tableHitAbove 2367, yield 71 -> 56 bunches). A served step now returns early,
+  exactly like an accepted continuation.
+* Caveat on the timing columns: the *measured* tracing reproduces for identical counters
+  (92 deg: 0.968 s and 1.387 ms/photon at both bands), but the one-off table preparation and
+  the wall clock still vary with the node (cache load 0.61-2.72 s across nodes in the pre-fix
+  dataset). Verdicts use the deterministic counters (evals, hits, yield).
+
+### 13.3 Exact plane tracer (projection `telescope` / `shower`)
+
+The `CurvedRayTable` of 13.2 covers **ground** projection only. For `telescope` and
+`shower` projection the photon is stopped on a plane through the (optionally moving)
+dish centre, and `rayTraceSphericalToPlane` integrates the spherical Bouguer ray as an
+ODE instead. `--cherenkov-tracer` selects the branch:
+
+```
+auto     production default: try tangent, then dopri5 for the SAME ray if the
+         tangent solve refuses. The refusal is counted (`tangentFallbacks`), never
+         silent, so no ray is lost.
+dopri5   adaptive 5(4) pair (Dormand-Prince) on (position, direction, Sigma)
+tangent  regularised turning-point coordinates (Phi, s, Sigma, v) with r = r_t + v^2;
+         diagnostic -- non-turning rays are DROPPED, so do not use it as a production
+         setting
+rk4      fixed-step reference and fallback
+```
+
+The tangent branch is attempted only when the refractive index is separable and a valid
+refractive-index table is present; otherwise the ray goes straight to `dopri5`.
+
+**Sub-ground turning points: tried, measured, NOT enabled (2g-h2n).** The regularisation
+needs a turning point to *measure heights from*, so the floor *could* sit below the ground;
+the question is whether it should. Measured on the zen 88 / 119.99 km / 1e7 GeV configuration
+(21 620 gated photons, same seed, radius and photon count, only the turning-radius floor
+varied — `CHER_TANGENT_FLOOR_M`):
+
+| floor offset | tangent rays | dopri5 rays | derivative evals/photon | cascade ms/photon |
+|---|---|---|---|---|
+| **−100 m (shipped)** | 7 908 | 13 712 | **7 434** | **0.893** |
+| −1 km | 9 287 | 12 333 | — | 0.953 |
+| −3 km | 11 986 | 9 634 | — | 1.042 |
+| −10 km | 20 076 | 1 544 | 12 058 | 1.422 |
+
+The extension is a **1.6× regression per photon**, and the reason is geometric: the
+sub-ground-perigee half is the *steep* half (a ray steeper than the apparent horizon has
+`r_t` below the ground), and a steep ray is not stiff in the ordinary `(r, Phi)` frame, so the
+`v`-coordinate buys nothing there. The mode's domain is the *shallow* half, which it already
+served. The floor therefore stays at the ground by default; the offset remains a diagnostic
+knob (`CHER_TANGENT_FLOOR_M`, metres, default −100).
+
+**Rising photons (the 91 deg case) need no change.** A photon emitted *below* the dish has its
+turning radius *above* the ground, so the shipped code already serves it: measured `r_t` =
++0.32…+0.39 km for emissions 1–2 km below the dish at 100–300 km range, served, agreeing with
+`dopri5` to 0.026 mm in impact, 1.4e-10 rad in direction and 1.7e-5 ns in arrival time
+(`testCherenkovTangentTracer`, case "sub-ground refusal and rising rays"). The same case pins
+the boundary: `r_t` = +0.39 km is served, −3.1 km and −12.9 km are refused by the mode and
+answered by the counted AUTO fallback. `TangentPropagator::turningRadius` skips its
+`q'(r_t) > 0` duct test below `zMin()`, where the profile is not defined, and `B(v)` uses its
+direct form when `r_t + v^2 < zMin()` — both inert at the shipped floor, both needed if the
+floor is lowered.
+
+**Scope.** These options exist in `muon_cherenkov_3d.cpp` only. The other two applications
+never call `setTracerIntegrator`, and the library default is `rk4`, so they keep the
+fixed-step reference tracer and are unaffected by the tolerance triple below.
+
+**Crossing.** The step containing the surface crossing is located on the dense output and
+then **re-integrated** so that it *ends* on the plane, and the 5th-order state - not the
+interpolant - is taken as the hit. That matters: the quartic interpolant is off by
++2.08 mm at `t = 0.25` of a 15-unit step while both endpoints are within 0.02 mm. The
+correction is on by default (`--cherenkov-tracer-no-reland-crossing` disables it), and a
+step that cannot be re-landed is counted as *uncertified* rather than silently reported
+with the interpolant.
+
+**Accuracy of the shipped defaults.** The tolerance triple was re-qualified against an
+independent referee that integrates the same stratified ray with its own quadrature,
+cell-splitting and root find (`tests/modules/testCherenkovRefereeGate.cpp`). The referee is
+itself converged - 21 nm over a 16x quadrature sweep, 0.087 mm over root tolerance
+1e-5...1e-13 - and it reproduces the closed-form straight-line crossing of a homogeneous
+medium to 11 nm, which is the only reference independent of both tracers.
+
+| atol pos / dir / optical | worst impact error over the 20 reference rays | verdict |
+|---|---|---|
+| 1e-9 m / 1e-15 / 1e-10 m (**default**) | **1.33 mm** (`sw_tan_b`, 3100 m, 200 km) | pass, 20/20 agree |
+| 3e-9 / 3e-15 / 3e-10 | 2.22 mm | pass |
+| 1e-10 / 1e-16 / 1e-11 | 0.80 mm | pass, no further gain |
+| 1e-3 m / 1e-9 / 1e-4 m (previous default) | 57.82 mm | **9 of 20 over the ceiling** |
+
+The ceiling is 5.0 mm. The same 20 rays traced through `auto` - not only through the
+`dopri5` branch - agree 20/20 at 1.33 mm worst, of which 5 are served by the tangent solve
+(0.0000 mm) and 15 by the dopri5 fallback. The reference set covers ordinary incidence,
+both sides of the tangent switch, grazing, turning points, layer interfaces, an escape, and
+the horizon field edges (85/89.5/89.9 deg, 200/400 km).
+
+**Cost per event.** 1e5 GeV upgoing muon, zenith 92 deg, r = 15 m, one shower, measured
+sequentially on one node:
+
+| | wall | accepted steps | rejected | derivative evals |
+|---|---|---|---|---|
+| previous default (1e-3 / 1e-9 / 1e-4) | 83.4 s | 1.06 M | 0.45 M | 9.7 M |
+| shipped default (1e-9 / 1e-15 / 1e-10) | 104.4 s | 11.03 M | 18.96 M | 180.5 M |
+
+i.e. **+25 %** per event on the table route and **+44 %** on the no-table configuration,
+for a tracer that is 18x more expensive. The event cost grows far less than the tracer cost
+because shower generation dominates. The scaling is the 5(4) pair's `h ~ atol^(1/5)`: 1e6 in
+tolerance buys only ~10x in steps, so **every setting accurate enough for the 5 mm ceiling
+costs about the same** - there is no cheap passing setting. The `straight_*` configurations
+do not use this path and are bit-identical.
+
+**Telemetry.** Each run ends with a counter line; its tracer part reads
+
+```
+Cherenkov exact tracer: <N> dopri5 / <N> tangent / <N> rk4 rays | tangent refused ... |
+steps <accepted> accepted / <rejected> rejected, <evals> derivative evals,
+h[min/max]=... m, capped ..., crossing iters ..., min-step failures ... |
+impact control: ... steps and ... RAYS uncertified [..., worst projected sum ... mm ...]
+```
+
+An *uncertified* ray is one whose crossing had to fall back to the interpolant; the count is
+reported so that an accuracy claim can never silently include it.
+
+**Known limitations** (measured, not asserted away):
+
+* The triple scales `atol` only. `rayTracePlaneDopri` carries a **hard-coded relative**
+  direction tolerance of `1e-9` (`rtol[2..3]`) that no option moves. Over 400 km that is a
+  ~0.4 mm floor, and it is why tightening past ~1e-7 of the baseline stops improving
+  accuracy while still costing more.
+* At the shipped triple the integrator works near its `min-step` floor (1e-3 m): on one
+  1e5 GeV event, `min-step failures` rises 0 -> 983 and uncertified rays 760 -> 2357. That
+  is the argument against tightening further.
+* Impact error is amplified by `1/|n·u|`, so grazing rays are the sensitive ones
+  (`horizon_85` has `|n·u| = 0.094`). `--cherenkov-tracer-impact-budget` exists for exactly
+  that and is **off by default (0)**; the numbers above were measured with it off.
+* The qualification covers the 20 reference rays listed above, through both the `dopri5`
+  branch and `auto`. It is not a guarantee for every possible ray.
+* `--cherenkov-tracer tangent` drops non-turning rays by design; use `auto`.
+
+### 13.4 Telescope-plane table (`--cherenkov-plane-table`, **on by default**)
+
+Section 13.2 covers ground projection and 13.3 is the exact integrator for the plane. For a
+horizon-ish pointing (`--cherenkov-projection telescope`) *most* gated photons miss the 15 m
+dish, and deciding that with the exact integrator costs ~1.2 ms per photon. This table
+answers the plane crossing from a grid of exactly-traced reference rays instead: **2.5 µs per
+lookup**, so a photon that misses is *rejected* rather than integrated.
+
+```
+--cherenkov-plane-table off | on | diag        (default: on since 2026-12-09)
+
+off    nothing is built and the route is never entered -- byte-identical to the code
+       before the table existed.  Use it to reproduce an archived run exactly.
+on     serve/reject from the table.  A photon it cannot reconstruct falls through to the
+       exact tracer (never to the shell continuation), so enabling it can only ADD
+       served photons, and it never changes the physics where it is unsure.
+diag   run the table, compare EVERY photon against the exact tracer, and serve nothing.
+       Prints the residual distribution and the falseReject counter - the safety instrument.
+```
+
+**Measured speed-up** (88 deg, 300-700 nm, 384 619 gated photons, 15 m dish):
+
+| | wall clock | of which ray tracing |
+|---|---|---|
+| `off` (archived baseline) | 472.8 s | 452.1 s |
+| `on`, first run (builds the table, 3.6 s) | 44.7 s | 13.2 s |
+| `on`, table read from cache (0.06 s) | **37.1 s** | **12.8 s** |
+
+i.e. **12.7x end to end and 35x on the tracing**, with the **yield bit-identical**
+(5 401 bunches / 27 007.7 photons) and the same 5 365 in-dish photons served.
+
+**Which zeniths it covers** (all measured):
+
+| pointing | gain | evidence |
+|---|---|---|
+| 88 deg | **12.7x** | validated at full band: yield identical, `falseReject` 0 over 324 798 photons |
+| 89 deg | large (full-band run still being measured) | yield identical, `falseReject` 0 (narrow band) |
+| 90 deg (horizon) | modest | only ~41 % of the gated photons are answerable: about half are rays that never cross the observer's sphere, whose arrival parameter is undefined - a grid built on that parameter cannot represent them at any resolution |
+| 91-93 deg (upgoing) | none (the table abstains) | all photons come from BELOW the dish, outside the grid; the run is already ~25 s and stays bit-identical |
+
+**Safety.** `falseReject` - a photon the exact tracer would have recorded that the table
+dropped - is **0** at every zenith measured (324 798 photons at 88 deg, 29 685 at 90 deg,
+~700 each at 91-93 deg). Served crossings agree with the exact tracer to sub-millimetre; the
+acceptance test reproduces 71/71 real 88 deg photons at 2.706 mm / 0.0023 ns against gates
+of 5 cm / 1 ns. The **recorded photons** differ from the pre-table baseline by at most ~2 cm,
+and exactly one photon sitting on the 15 m aperture rim can flip - so `on` is *not*
+bit-identical to the archive. That is the price of the speed-up.
+
+**Tuning knobs** (defaults are the measured production configuration; every run echoes what
+it used, in the `PlaneRayTable axis` log line):
+
+```
+--cherenkov-plane-grade  H_BREAK_M DH_LO_M RATIO H_MAX_M      (default 200 0.5 1.08 95000)
+     fine h spacing DH_LO up to H_BREAK, then a geometric tail to H_MAX; H_BREAK <= 0
+     restores the old uniform 64-row axis.
+--cherenkov-plane-mu     MU_LO MU_BREAK DMU_LO RATIO          (default 1e-5 0.06 3e-4 1.12)
+     fine mu spacing DMU_LO on [MU_LO, MU_BREAK], then a geometric tail; MU_LO must reach
+     below the arrival angles a horizon pointing collects.
+--cherenkov-plane-reject SERVE_MAX_H_M GATE_M SCAN_WINDOW     (default 200 600 2.5)
+     above SERVE_MAX_H a grid row may only REJECT, never serve; GATE_M is the safety buffer
+     (a photon must be further than 15 m + 1 m + GATE_M before it may be called a miss) and
+     must exceed the table's worst error - measured 502 m (88 deg), 874 (89), 1479 (90), so
+     use 600 for 88-89 and ~2000 at 90. The buffer costs no coverage at 89-90 and ~3 % of
+     the rejections at 88 (100 m) - a narrower one is safe but buys little.
+```
+
+Environment overrides `PB_HBREAK_M`, `PB_DHLO_M`, `PB_RATIO`, `PB_HMAX_M`, `PB_MUMIN`,
+`PB_MUBREAK`, `PB_DMULO`, `PB_MURATIO`, `PB_MUEXP`, `PB_SERVEMAXH_M`, `PB_GATE_M`,
+`PB_WINDOW`, `PB_NMU`, `PB_MUMAX` exist for parameter sweeps and take precedence per run.
+
+**Table cache (opt-in).** `--cherenkov-table-cache <dir>` stores one
+`plane_ray_table_<key>.bin` (~4.4 MB) per pointing + axes + atmosphere, written atomically
+(tmp file + rename) with a fingerprint of every build input and a payload checksum: a
+mismatched, truncated or stale file is refused and the table is rebuilt, so a wrong table can
+never be silently reused. It turns the 3.6 s build into **0.06 s**, which pays for itself from
+the second run of any campaign. Recommended: point it at the same directory the shell table
+already uses, e.g. `--cherenkov-table-cache $SCRATCH/cher_table_cache`.
+
+**Example**
+
+```bash
+corsika-install/bin/muon_cherenkov_3d \
+    --cherenkov-projection telescope --telescope-zenith 88 \
+    --cherenkov-table-cache $SCRATCH/cher_table_cache ...      # the table is ON by default
+```
+Look for the two lines it logs: `PlaneRayTable axis (Stage 2b/4): ...` (what was built) and
+`Cherenkov plane table (Plan B): calls ... served ... rejected Outside ...` (what it did).
 
 ---
 
@@ -1589,10 +2108,17 @@ Eventio "bunches" carry 8 floats (CHASM layout) written by
 |---|---|---|
 | `x`, `y` | impact position on the detector | cm (already x100) |
 | `cx`, `cy` | direction cosines (x, y) | unit-less |
-| `time` | arrival time | ns |
+| `time` | arrival time, **relative to `time_offset`** | ns (float32) |
 | `zem` | emission height | cm |
 | `n_photons` | number of photons in this bunch (= `weight`) | count |
 | `wavelength` | photon wavelength | nm |
+
+The absolute arrival time of a bunch is `time_offset + time` (the CHASM / CORSIKA 7
+convention). The bunch field is a **32-bit float**, so the absolute arrival time is
+*not* written into it: `PhotonBunch::time` is a `double`, and `write()` computes a
+per-event reference (`min(time)` floored to a whole nanosecond, hence exactly
+representable in float32) that goes into the `ArrayOffsets` `time_offset` word; only
+the residual is narrowed to float32. See §19.9 for the measurements.
 
 
 ### 19.6 Block classes
@@ -1632,7 +2158,8 @@ Eventio "bunches" carry 8 floats (CHASM layout) written by
 2. **InputCard** (`n_strings = 0`)
 3. **TelescopeDefinition** (CHASM-compatible)
 4. **EventHeader** (shower parameters)
-5. **ArrayOffsets** (type 1203): `n_arrays=1`, `time_offset=0`, per-array
+5. **ArrayOffsets** (type 1203): `n_arrays=1`, `time_offset = floor(min bunch time)`
+   - the per-event reference subtracted from every bunch time (§19.9) - per-array
    `(x=0, y=0)` offsets - content 16 bytes.
 6. **TelescopeData** (type 1204):
    * If bunches exist: `only_subobjects=true` header whose length is the Photons
@@ -1664,6 +2191,66 @@ by tools such as GrOptics.
   energy is the lower bound of the range, not the sampled event energy.
 * The file is written **after** `output.endOfLibrary()`; a failure to open/write
   it is caught, logged as a warning, and does not abort the run.
+
+### 19.9 Time precision of the bunch `time` field
+
+The CHASM bunch record stores `time` as a **32-bit float**, and the format provides a
+per-event `time_offset` word in `ArrayOffsets` (type 1203) for exactly this reason:
+CORSIKA 7 keeps the bunch time small (~tens of ns) and puts the large reference
+(`time_offset`, e.g. 390 456.78 ns for a 120 km injection height) into the offset word
+once per event.
+
+Storing the **absolute** arrival time in the bunch field instead destroys the timing
+resolution, because float32 has a 24-bit mantissa. At 3.9e5 ns the ULP is
+
+```
+2^18 * 2^-23 = 0.03125 ns          (390 430 ns lies in [2^18, 2^19))
+```
+
+so a whole event - whose physical arrival-time spread at a 15 m telescope is only a few
+ns - collapses onto a few dozen distinct values. Measured on a 10 TeV vertical muon
+(`--cherenkov-projection telescope`, 15 199 bunches):
+
+| | before | after |
+|---|---|---|
+| `time` field range | 390 423.4375 … 390 430.1250 ns | 0.4375 … 7.1250 ns |
+| distinct `time` values | 86 | 15 199 (all bunches) |
+| effective grid | 0.03125 ns | 4.8e-7 ns |
+| `ArrayOffsets.time_offset` | 0 | 390 423 |
+
+The writer therefore
+
+1. keeps `PhotonBunch::time` as a `double` and passes `time_ns` through the recorder
+   unchanged (no `float` narrowing on the per-bunch hot path),
+2. in `write()` computes `timeOffsetNs = floor(min time)`, which is exactly
+   representable in float32 (integers below 2^24 ns = 16.7 ms) and writes it into the
+   `time_offset` word,
+3. writes `float(bunch.time - timeOffsetNs)` into the bunch record, so the stored
+   values are O(ns) and keep ~5.5 decades more of the mantissa.
+
+Consumers that follow the CHASM / CORSIKA 7 convention recover the absolute arrival
+time as `time_offset + time`. Readers that ignore the offset (for example
+`ReadTrinity.py`) still get correct **relative** times, since the offset is a common
+constant.
+
+Cost: one extra O(n_bunches) minimum scan at the end of the run (~11 ms for 2.6 M
+bunches, i.e. ~0.008 % of a 133 s run) plus 8 bytes per buffered bunch
+(`sizeof(PhotonBunch)` 32 -> 40, i.e. +21 MB for a 2.6 M-bunch event). The number of
+bytes written to disk is unchanged.
+
+> The CSV path had the same class of problem and is fixed together with it: the
+> absolute `time_ns` value (~4e5 ns) printed with the stream's default of 6 significant
+> digits was quantised to **1 ns**. The CSV recorder now raises the precision to
+> `kCsvTimePrecision = 10` for that field only (10 significant digits resolve
+> ~1e-4 ns at 390 000 ns) and restores the default for the remaining columns. A global
+> `precision(12)` would cost ~16 % of the CSV recorder time instead of ~7 %, for the
+> same result.
+>
+> `kCsvTimePrecision` can be raised to 12 if the full sub-femtosecond resolution of the
+> eventio path is wanted: measured cost is +4.9 % of the CSV recorder time against
+> +4.3 % for 10 (the `defaultfloat` format drops trailing zeros, so the file size barely
+> moves). Measured on the 10 TeV reference event, the two settings give
+> `390430.0424` (10 digits, 8 401 distinct of 15 199) and `390430.042394` (12 digits).
 
 
 ---
@@ -1795,12 +2382,21 @@ Notes:
 
 | Parameter | Where to set | Effect |
 |---|---|---|
-| Cherenkov wavelength window | hard-coded 300-900 nm in the process constructor | which photons are produced |
+| Cherenkov wavelength window | `--cherenkov-wavelength-range 300 900` | which photons are produced |
 | Photons per bunch | `bunchSize = 5.0` (hard-coded) | output granularity / weight distribution |
+| Emission-point sampling | `--cherenkov-uniform-emission` | `off` (default) = yield-weighted, i.e. each bunch is emitted where the light is produced; `on` = legacy uniform-along-the-step placement (§11.6). Total unchanged, altitude distribution differs. |
 | Dispersion on/off | `--disable-dispersion` | Cherenkov ring timing & angle vs. lambda |
 | Curvature correction | `--enable-curvature` | needed at zenith > 60 deg |
 | Curved-ray table | `--disable-cherenkov-curved-table` | on by default for eligible curved-ground rays; 0.449 us/photon vs 16.7-672 us for the legacy trace (13.2) |
-| Refractive-index model | `--atmosphere-file` | drives the Cherenkov angle / timing |
+| Exact plane tracer | `--cherenkov-tracer` | `auto` / `dopri5` / `tangent` / `rk4` for `telescope`/`shower` projection; `auto` is the default (§13.3) |
+| **Telescope-plane table** | `--cherenkov-plane-table off\|on\|diag` | **on by default** for `telescope` projection; answers the plane crossing from a pre-built grid, so photons that miss the dish are rejected in 2.5 us instead of integrated. Measured 473 s -> 37 s (12.7x) at 88 deg full band, yield bit-identical, `falseReject` 0. `off` restores bit-identical legacy behaviour (§13.4) |
+| Plane-table axes | `--cherenkov-plane-grade`, `--cherenkov-plane-mu` | the graded h and mu grids; defaults are the measured production configuration (200 m break / 0.5 m fine / 1.08 tail / 95 km; mu 1e-5..0.06 at 3e-4 then 1.12) (§13.4) |
+| Plane-table reject buffer | `--cherenkov-plane-reject 200 <GATE> 2.5` | a grid row may only say "miss" beyond 15 m + 1 m + GATE; GATE must exceed the table's worst error (502 m at 88 deg, 1479 m at 90) - 600 m is the default, ~2000 m for a horizon pointing (§13.4) |
+| Table cache | `--cherenkov-table-cache <dir>` | opt-in; stores the shell and plane tables, turning the plane-table build (3.6 s) into 0.06 s per pointing. A fingerprint of every build input plus a checksum makes a stale table impossible (§13.4) |
+| Tracer accuracy | `--cherenkov-tracer-atol-pos/-dir/-optical` | 1e-9 m / 1e-15 / 1e-10 m ships a 1.33 mm worst case against a converged reference, at ~+25 % event cost (§13.3) |
+| Impact budget | `--cherenkov-tracer-impact-budget` | 0 = off; bounds the error projected on the plane, for shallow/grazing rays (§13.3) |
+| Crossing correction | `--cherenkov-tracer-no-reland-crossing` | on by default; makes the crossing step END on the plane instead of trusting the interpolant (§13.3) |
+| Atmosphere model | `--atmosphere-file` | drives **both** the air density (particle transport) and the Cherenkov refractive index / timing |
 | Absorption | `--atmosphere-absorption-file` | Monte-Carlo attenuation of photons |
 | Projection | `--cherenkov-projection` | ground / shower / telescope surfaces |
 | Telescope | `--telescope-x/-y/-z/-radius/-azimuth/-zenith` | detector aperture & pointing |
@@ -1817,6 +2413,23 @@ Notes:
 
 ## 24. Consolidated caveats
 
+* **The telescope-plane table is ON by default and is not bit-identical to older archives.**
+  It changes recorded photons by up to ~2 cm, and exactly one photon on the 15 m aperture rim
+  can flip in/out (the yield itself stays identical: 5 401 bunches / 27 007.7 at 88 deg). Use
+  `--cherenkov-plane-table off` to reproduce an archived run exactly (§13.4).
+* **The plane table helps downward pointings, not the horizon or upgoing ones.** 88 deg:
+  12.7x. 89 deg: large. 90 deg: only ~41 % of photons are answerable, because about half the
+  gated population are rays that never cross the observer's sphere (their arrival parameter
+  is undefined) - a limitation of the table's parameterisation, not of its resolution.
+  91-93 deg (upgoing): the table abstains entirely and the run is bit-identical to `off`
+  (§13.4).
+* **One plane table per pointing**, and it is rebuilt (3.6 s) or read from the opt-in cache
+  for every new telescope geometry; a table built for one pointing must never be used for
+  another (the cache fingerprint enforces this).
+* **The reject buffer (`GATE_M`) is per-pointing**: 600 m is right for 88-89 deg, ~2000 m at
+  90 deg. It must exceed the table's worst error, or a photon truly in the aperture could be
+  dropped; the safety counter for that is `falseReject` in `diag` mode (0 at every zenith
+  measured) (§13.4).
 * **Eventio:** all showers are merged into a single event record; the particle-ID
   word is hard-coded to muon (6); the header energy/zenith/azimuth are the
   *nominal* ones, not the per-event sampled values (§11.2, §19.8).
@@ -1849,3 +2462,18 @@ Notes:
   primaries** (`is_neutrino(beamCode)`); it is a per-shower
   `SingleUseNeutrinoInteraction`, so tracked secondary neutrinos do not interact
   and the process is never reused across events (§16.2, §16.5).
+* **The exact plane tracer's tolerance triple scales `atol` only.** The direction
+  *relative* tolerance is hard-coded at `1e-9` and bounds the achievable accuracy at
+  ~0.4 mm over 400 km, whatever the three options are set to (§13.3).
+* **Uncertified rays are reported, not hidden.** When the crossing step cannot be
+  re-landed the hit falls back to the interpolant and the ray is counted; quote the
+  accuracy numbers together with that count (§13.3).
+* **`--cherenkov-tracer tangent` is diagnostic**: it drops non-turning rays. The
+  production setting is `auto` (§13.3).
+* **The emission point of a bunch is drawn from the step's yield-weighted
+  distribution (§11.6).** Runs made before this fix (or with
+  `--cherenkov-uniform-emission`) place the bunches uniformly along the tracking
+  step, which in this application can span the whole atmosphere; their *total* yield
+  is still correct, but their altitude distribution is not, and any small-aperture or
+  production-height-cut yield then varies strongly from seed to seed. Old and new
+  runs are therefore not comparable in the spatial distribution of the light.

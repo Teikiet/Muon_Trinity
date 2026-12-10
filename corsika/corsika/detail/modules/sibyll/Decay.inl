@@ -17,26 +17,30 @@
 
 namespace corsika::sibyll {
 
-  inline Decay::Decay(const bool sibyll_printout_on)
+  template <typename Sibyll>
+  inline Decay<Sibyll>::Decay(const bool sibyll_printout_on)
       : sibyll_listing_(sibyll_printout_on) {
-    corsika::connect_random_stream("sibyll", ::sibyll23d::set_rng_function);
+    corsika::connect_random_stream("sibyll", Sibyll::set_rng_function);
     // switch off decays to avoid internal decay chains
     setAllStable();
     // handle all decays by default
     handleAllDecays_ = true;
   }
 
-  inline Decay::Decay(std::set<Code> const& vHandled)
+  template <typename Sibyll>
+  inline Decay<Sibyll>::Decay(std::set<Code> const& vHandled)
       : handleAllDecays_(false)
       , handledDecays_(vHandled) {
     setAllStable();
   }
 
-  inline Decay::~Decay() {
+  template <typename Sibyll>
+  inline Decay<Sibyll>::~Decay() {
     CORSIKA_LOGGER_TRACE(logger_, "Total number of Sibyll decays n={}", count_);
   }
 
-  inline bool Decay::canHandleDecay(const Code vParticleCode) {
+  template <typename Sibyll>
+  inline bool Decay<Sibyll>::canHandleDecay(const Code vParticleCode) {
     // if known to sibyll and not proton or neutrino it can decay
     if (is_nucleus(vParticleCode) || vParticleCode == Code::Proton ||
         vParticleCode == Code::AntiProton || vParticleCode == Code::NuE ||
@@ -52,82 +56,95 @@ namespace corsika::sibyll {
       return false;
   }
 
-  inline void Decay::setHandleDecay(const Code vParticleCode) {
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setHandleDecay(const Code vParticleCode) {
     handleAllDecays_ = false;
     CORSIKA_LOGGER_DEBUG(logger_, "set to handle decay of {}", vParticleCode);
-    if (Decay::canHandleDecay(vParticleCode))
+    if (Decay<Sibyll>::canHandleDecay(vParticleCode))
       handledDecays_.insert(vParticleCode);
     else
       throw std::runtime_error("this decay can not be handled by sibyll!");
   }
 
-  inline void Decay::setHandleDecay(std::vector<Code> const& vParticleList) {
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setHandleDecay(std::vector<Code> const& vParticleList) {
     handleAllDecays_ = false;
-    for (auto const p : vParticleList) Decay::setHandleDecay(p);
+    for (auto const p : vParticleList) Decay<Sibyll>::setHandleDecay(p);
   }
 
-  inline bool Decay::isDecayHandled(corsika::Code const vParticleCode) {
-    if (handleAllDecays_ && Decay::canHandleDecay(vParticleCode))
+  template <typename Sibyll>
+  inline bool Decay<Sibyll>::isDecayHandled(corsika::Code const vParticleCode) {
+    if (handleAllDecays_ && Decay<Sibyll>::canHandleDecay(vParticleCode))
       return true;
     else
-      return Decay::handledDecays_.find(vParticleCode) != Decay::handledDecays_.end()
-                 ? true
-                 : false;
+      return Decay<Sibyll>::handledDecays_.find(vParticleCode) !=
+             Decay<Sibyll>::handledDecays_.end();
   }
 
-  inline void Decay::setStable(std::vector<Code> const& vParticleList) {
-    for (auto const p : vParticleList) Decay::setStable(p);
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setStable(std::vector<Code> const& vParticleList) {
+    for (auto const p : vParticleList) Decay<Sibyll>::setStable(p);
   }
 
-  inline void Decay::setUnstable(std::vector<Code> const& vParticleList) {
-    for (auto const p : vParticleList) Decay::setUnstable(p);
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setUnstable(std::vector<Code> const& vParticleList) {
+    for (auto const p : vParticleList) Decay<Sibyll>::setUnstable(p);
   }
 
-  inline bool Decay::isStable(Code const vCode) {
-    return abs(sibyll::convertToSibyllRaw(vCode)) <= 0 ? true : false;
+  template <typename Sibyll>
+  inline bool Decay<Sibyll>::isStable(Code const vCode) {
+    return abs(sibyll::convertToSibyllRaw(vCode)) <= 0;
   }
 
-  inline bool Decay::isUnstable(Code const vCode) {
-    return abs(sibyll::convertToSibyllRaw(vCode)) > 0 ? true : false;
+  template <typename Sibyll>
+  inline bool Decay<Sibyll>::isUnstable(Code const vCode) {
+    return abs(sibyll::convertToSibyllRaw(vCode)) > 0;
   }
 
-  inline void Decay::setDecay(const Code vCode, const bool vMakeUnstable) {
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setDecay(const Code vCode, const bool vMakeUnstable) {
     vMakeUnstable ? setUnstable(vCode) : setStable(vCode);
   }
 
-  inline void Decay::setUnstable(Code const vCode) {
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setUnstable(Code const vCode) {
     CORSIKA_LOGGER_DEBUG(logger_, "setting {} as \"unstable\". ", vCode);
 
     const int s_id = abs(sibyll::convertToSibyllRaw(vCode));
-    ::sibyll23d::s_csydec_->idb[s_id - 1] = abs(::sibyll23d::s_csydec_->idb[s_id - 1]);
+    Sibyll::s_csydec_->idb[s_id - 1] = abs(Sibyll::s_csydec_->idb[s_id - 1]);
   }
 
-  inline void Decay::setStable(Code const vCode) {
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setStable(Code const vCode) {
     CORSIKA_LOGGER_DEBUG(logger_, "setting {} as \"stable\". ", vCode);
 
     const int s_id = abs(sibyll::convertToSibyllRaw(vCode));
-    ::sibyll23d::s_csydec_->idb[s_id - 1] =
-        (-1) * abs(::sibyll23d::s_csydec_->idb[s_id - 1]);
+    Sibyll::s_csydec_->idb[s_id - 1] = (-1) * abs(Sibyll::s_csydec_->idb[s_id - 1]);
   }
 
-  inline void Decay::setAllStable() {
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setAllStable() {
     for (int i = 0; i < 99; ++i)
-      ::sibyll23d::s_csydec_->idb[i] = -1 * abs(::sibyll23d::s_csydec_->idb[i]);
+      Sibyll::s_csydec_->idb[i] = -1 * abs(Sibyll::s_csydec_->idb[i]);
   }
 
-  inline void Decay::setAllUnstable() {
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::setAllUnstable() {
     for (int i = 0; i < 99; ++i)
-      ::sibyll23d::s_csydec_->idb[i] = abs(::sibyll23d::s_csydec_->idb[i]);
+      Sibyll::s_csydec_->idb[i] = abs(Sibyll::s_csydec_->idb[i]);
   }
 
-  inline void Decay::printDecayConfig([[maybe_unused]] const Code vCode) {
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::printDecayConfig([[maybe_unused]] const Code vCode) {
     [[maybe_unused]] const int sibCode = corsika::sibyll::convertToSibyllRaw(vCode);
     [[maybe_unused]] const int absSibCode = abs(sibCode);
     CORSIKA_LOGGER_DEBUG(
         logger_, "decay configuration: {} is \"{}\"", vCode,
-        (::sibyll23d::s_csydec_->idb[absSibCode - 1] <= 0) ? "stable" : "unstable");
+        (Sibyll::s_csydec_->idb[absSibCode - 1] <= 0) ? "stable" : "unstable");
   }
-  inline void Decay::printDecayConfig() {
+
+  template <typename Sibyll>
+  inline void Decay<Sibyll>::printDecayConfig() {
     CORSIKA_LOGGER_DEBUG(logger_, "decay configuration:");
     if (handleAllDecays_) {
       CORSIKA_LOGGER_DEBUG(
@@ -140,11 +157,12 @@ namespace corsika::sibyll {
     }
   }
 
+  template <typename Sibyll>
   template <typename TParticle>
-  inline TimeType Decay::getLifetime(TParticle const& projectile) {
+  inline TimeType Decay<Sibyll>::getLifetime(TParticle const& projectile) {
 
     const Code pid = projectile.getPID();
-    if (Decay::isDecayHandled(pid)) {
+    if (isDecayHandled(pid)) {
       HEPEnergyType const E = projectile.getEnergy();
       HEPMassType const m = projectile.getMass();
       const double gamma = E / m;
@@ -162,8 +180,7 @@ namespace corsika::sibyll {
                            mkin / 1_GeV / 1_GeV, m / 1_GeV * m / 1_GeV);
       [[maybe_unused]] auto sib_id =
           corsika::sibyll::convertToSibyllRaw(projectile.getPID());
-      CORSIKA_LOGGER_DEBUG(logger_, "sib mass: {}",
-                           ::sibyll23d::get_sibyll_mass2(sib_id));
+      CORSIKA_LOGGER_DEBUG(logger_, "sib mass: {}", Sibyll::get_sibyll_mass2(sib_id));
       CORSIKA_LOGGER_DEBUG(logger_, "MinStep: gamma:  {}", gamma);
       CORSIKA_LOGGER_DEBUG(logger_, "MinStep: tau {} s: ", lifetime / 1_s);
       return lifetime;
@@ -171,8 +188,9 @@ namespace corsika::sibyll {
     return std::numeric_limits<double>::infinity() * 1_s;
   } // namespace corsika::sibyll
 
+  template <typename Sibyll>
   template <typename TSecondaryView>
-  inline void Decay::doDecay(TSecondaryView& view) {
+  inline void Decay<Sibyll>::doDecay(TSecondaryView& view) {
 
     auto projectile = view.getProjectile();
     const Code pCode = projectile.getPID();
@@ -206,8 +224,8 @@ namespace corsika::sibyll {
     int outputSibPID[10];
 
     // run decay routine
-    ::sibyll23d::decpar_sib_(inputSibPID, inputMomentum, nFinalParticles, outputSibPID,
-                             &outputMomentum[0]);
+    Sibyll::decpar_sib_(inputSibPID, inputMomentum, nFinalParticles, outputSibPID,
+                        &outputMomentum[0]);
 
     CORSIKA_LOGGER_TRACE(logger_, "number of final state particles: {}", nFinalParticles);
 

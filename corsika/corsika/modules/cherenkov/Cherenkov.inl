@@ -595,43 +595,32 @@ namespace corsika::cherenkov {
       }
     }
 
-    // --- 2g-h2n: the plane can lie BEHIND the starting state -------------------
-    // This is not exotic now that the below-observation block exists.  For a photon
-    // RISING to the telescope the sphere r = r_obs crossing and the plane crossing
-    // almost coincide (the dish sits on both surfaces), so a photon that passes just
-    // BELOW the dish crosses the plane a little BEFORE it reaches r = r_obs: the
-    // launch state then has d_start > 0, the RK4 loop steps straight over the plane on
-    // its first step, d never changes sign again and the photon escapes at
-    // h = 100 km after 10^4 steps (measured: all 9 table-served upward cells of the
-    // acceptance set and its 6 legacy fallbacks, each burning 10^4 RK4 steps).
-    // The remaining stretch is at most a few hundred metres and very nearly straight,
-    // so the crossing is the straight-line advance back along u; the curvature over
-    // 200 m displaces it by under 1e-3 m.  Every call that has the plane AHEAD gives
-    // tPlane > 0 and falls through to the integrator below, so the certified
-    // downward/aim-sweep behaviour is untouched.
+    // --- the plane can lie BEHIND the starting state ---------------------------
+    // A photon cannot reach a plane it has already left, so a backward crossing is a hit
+    // ONLY within kPlaneBackTolerance_m of the launch state (the numerical-tangency case
+    // of a launch-and-continue whose table sphere impact coincides with the dish plane).
+    // Farther behind, the crossing is REFUSED and counted (nPlaneRejected_); the caller
+    // then falls back to the exact plane tracer from the emission, which is the correct
+    // answer for that ray.
+    //
+    // Measured reality of the launch-and-continue regime: on the 30 deg / telescope
+    // configuration (1e7 GeV muon, 1500 m dish) the table's sphere impact lies
+    // 0.58 * the off-axis distance BEHIND the dish plane, i.e. 0.5-870 m, and 96 % of the
+    // calls (64 137 of 66 829) reach this branch.  The "backward = 0 in production"
+    // measurement this branch used to cite was taken on the EMISSION-launched route
+    // (where it is indeed 0) and does not apply here.
+    //
+    // In the legitimate (sub-tolerance) case the remaining stretch is sub-metre and very
+    // nearly straight -- the curvature over 1 m displaces it by under 1e-6 m -- so the
+    // straight-line advance is used.  Every call whose plane is AHEAD (tPlane > 0) falls
+    // through to the integrator below, so the certified downward/aim-sweep behaviour is
+    // untouched.
     double const ddds = A * sin_theta0 + B * cos_theta0; // = u . n = d(plane dist)/ds
     if (std::abs(ddds) > 1.0e-12) {
       double const tPlane = -d_cur / ddds;
       ++nPlaneCalls_;
       if (tPlane <= 0.0) {
         ++nPlaneBack_;
-        if (tPlane > -1.0) ++nPlaneTangent_;
-        // Step C: a crossing FAR behind the launch state is not a hit -- a photon cannot
-        // reach a plane it has already left.  The branch is legitimate only for the
-        // launch-and-continue regime, where the table's sphere crossing and the dish
-        // plane are a fraction of a metre apart, so the tolerance is generous but finite
-        // and a genuine backward crossing can never be scored as a hit.  Measured in
-        // production (1e5 GeV, 67,791 gated photons through this tracer): backward = 0,
-        // so this changes nothing today; it closes the failure mode.
-        // Step C verdict, measured rather than assumed: NO magnitude cutoff.  A cutoff
-        // was tried (100 m -> 4 acceptance rows became "continuation failures", 1 km ->
-        // 2 remained) because a rising photon can cross the dish plane well before it
-        // reaches r = r_obs, which is exactly the case this branch exists for.  What the
-        // measurement does say is that in the production configuration the branch NEVER
-        // fires: 1e5 GeV, 67,791 gated photons through this tracer, backward = 0, min
-        // tPlane = 0.00 m.  So the branch is legitimate AND unused; it is now counted
-        // (planeBackStats) so that a future geometry which starts abusing it is visible
-        // instead of silent.
         double prevMin = planeMinT_.load();
         while (tPlane < prevMin && !planeMinT_.compare_exchange_weak(prevMin, tPlane)) {}
         if (getenv("CHER_AB_PLANE_BACK") != nullptr) {
@@ -640,6 +629,14 @@ namespace corsika::cherenkov {
                               "d_start={:.3f} m",
                               tPlane, d_cur);
         }
+        if (tPlane < -kPlaneBackTolerance_m) {
+          // Not a hit: the plane is behind the launch state (see above).  Refuse instead
+          // of scoring a phantom crossing; the caller falls back to the exact plane tracer
+          // from the emission.
+          ++nPlaneRejected_;
+          return false;
+        }
+        ++nPlaneTangent_;  // |tPlane| <= tolerance: numerical tangency, accepted
         auto const ng0 = refractiveIndexFunc_(r0 - R_E, lambdaNm);
         double const n_group0 = ng0.second;
         x_impact = px + tPlane * dx;
@@ -994,13 +991,22 @@ namespace corsika::cherenkov {
     };
 
     // ---- the backward-crossing branch (launch-and-continue), as in the RK4 tracer --
+    // A crossing behind the launch state is a hit only within kPlaneBackTolerance_m;
+    // farther behind it is refused (counted) so the caller can fall back to the exact
+    // plane tracer from the emission.  See rayTraceSphericalToPlane() for the rationale.
     double const ddds = A * sin_theta0 + B * cos_theta0;
     if (std::abs(ddds) > 1.0e-12) {
       double const tPlane = -d_start / ddds;
       ++nPlaneCalls_;
       if (tPlane <= 0.0) {
         ++nPlaneBack_;
-        if (tPlane > -1.0) ++nPlaneTangent_;
+        double prevMin = planeMinT_.load();
+        while (tPlane < prevMin && !planeMinT_.compare_exchange_weak(prevMin, tPlane)) {}
+        if (tPlane < -kPlaneBackTolerance_m) {
+          ++nPlaneRejected_;
+          return false;
+        }
+        ++nPlaneTangent_;
         x_impact = px + tPlane * dx;
         y_impact = py + tPlane * dy;
         z_impact = pz + tPlane * dz;
@@ -1032,6 +1038,10 @@ namespace corsika::cherenkov {
     // fails halfway still reports the work it caused.
     std::size_t cAcc = 0, cRej = 0, cF = 0, cMinFail = 0, cCapped = 0, cCross = 0;
     std::size_t cImpactRej = 0, cImpactOk = 0; // Phase 4 step 3
+    std::size_t cImpactUnc = 0;               // steps that could not meet the budget
+    bool rayUncert = false;                   // this RAY failed to meet it somewhere
+    double sumImpact = 0.0, minCnRay = 1.0;   // task 6: for the uncertified population
+    int impactTries = 0;                      // impact-driven shortenings for THIS step
     double cHMin = 1.0e300, cHMax = 0.0;
     auto const flush = [&]() {
       trAccepted_ += cAcc;
@@ -1042,6 +1052,7 @@ namespace corsika::cherenkov {
       trCrossIters_ += cCross;
       trImpactRej_ += cImpactRej;
       trImpactOk_ += cImpactOk;
+      trImpactUncSteps_ += cImpactUnc;
       ++trDopriRays_;
       double lo = trHMin_.load();
       while (cHMin < lo && !trHMin_.compare_exchange_weak(lo, cHMin)) {}
@@ -1166,22 +1177,36 @@ namespace corsika::cherenkov {
             std::max(hAcc2, (std::fabs(cn2) > 1.0e-6) ? dPl / std::fabs(cn2) : 1.0e9);
         double const lim = impactBudget_m_ * (hAcc2 / rem);
         if (eHit > lim) {
-          // the embedded estimate scales as h^5, so the admissible size is h (lim/e)^(1/5)
-          double const ratio = lim / (eHit > 0.0 ? eHit : 1.0);
+          // The embedded estimate has a ROUND-OFF FLOOR: it is a difference of two
+          // solutions of magnitude r = 6.4e6 m, so it cannot go below ~1e-9 m no matter
+          // how small h gets, while this equidistributed limit keeps shrinking with h.
+          // Asking for less than the estimator can resolve makes the rule unsatisfiable
+          // for a deliberately short step -- measured in production as 19.2 M shortened
+          // steps and 7726 uncertifiable rays, all from noise.  So: never demand better
+          // than a few ulp of the radius, amplified by the same 1/|n.u| the error sees.
+          double const amp = 1.0 / std::max(std::fabs(cn2), 1.0e-3);
+          double const noiseFloor = 8.0 * 2.22e-16 * std::max(1.0, rCur) * amp;
+          double const limF = std::max(lim, noiseFloor);
+          double const ratio = limF / (eHit > 0.0 ? eHit : 1.0);
           double const hNew =
               hAcc2 * std::max(0.1, std::min(1.0, 0.9 * std::pow(ratio, 0.2)));
-          if (hNew >= dopriMinStep_m_) {
+          if (hNew >= dopriMinStep_m_ && impactTries < 16) {
             dp.setState(yPrev); // undo; setState invalidates FSAL, so k0 is recomputed
             h = hNew;
+            ++impactTries;
             ++cImpactRej;
             continue;
           }
-          ++impactUncertified_; // accepted but NOT certified: counted, never silent
+          ++cImpactUnc;    // accepted but NOT certified: counted, never silent
+          rayUncert = true;
         }
+        sumImpact += eHit;                            // projected error carried by this step
+        minCnRay = std::min(minCnRay, std::fabs(cn2)); // amplification this ray actually saw
         ++cImpactOk;
       }
 
       ++cAcc;
+      impactTries = 0; // a fresh step gets a fresh retry allowance
 
       // ---- accepted: look for the plane INSIDE this step ------------------------
       // The plane distance is sampled at 0, 1/4, 1/2, 3/4, 1 on the dense output.  A dip
@@ -1224,6 +1249,7 @@ namespace corsika::cherenkov {
         double yq[ND];
         dp.dense(tc, yq);
         double hUse = tc * hAcc; // arc length consumed by the part of this step that counts
+        int nNewton = 0;         // relanding iterations, for the CHER_CROSS_DEBUG trace
 
         // ---- Phase 4, step 3: optional crossing correction -- land ON the plane -----
         // The interpolant is the right tool to LOCATE the crossing, but its INTERIOR value
@@ -1236,7 +1262,9 @@ namespace corsika::cherenkov {
           double const hStart = tc * hAcc;
           double hSub = hUse;
           bool landed = false;
+          nNewton = 0;
           for (int it = 0; it < 8; ++it) {
+            ++nNewton;
             Dopri5<ND> d2;
             d2.setTolerances(atol, rtol);
             d2.setMinStep(dopriMinStep_m_);
@@ -1245,9 +1273,11 @@ namespace corsika::cherenkov {
             d2.setState(ys);
             double hn2 = hSub;
             if (d2.tryStep(rhs, hSub, hn2) != Dopri5Result::Accepted) {
+              cF += d2.nF;      // the re-step's evaluations are real work
               hSub *= 0.5;
               continue;
             }
+            cF += d2.nF;
             double const f = A * d2.state()[0] + B * d2.state()[1] - Cp;
             if (std::fabs(f) <= 1.0e-9) {
               for (int k = 0; k < ND; ++k) yq[k] = d2.state()[k];
@@ -1260,10 +1290,23 @@ namespace corsika::cherenkov {
             if (!(hNextLand > 0.0) || !(hNextLand < 4.0 * hStart + 1.0)) break;
             hSub = hNextLand;
           }
-          if (!landed) ++impactUncertified_; // fell back to the interpolant, and counted
+          if (!landed) {           // fell back to the interpolant, and counted
+            ++cImpactUnc;
+            rayUncert = true;
+          }
         }
 
         accumulated_tau += tauOverStep(0.0, tc, hAcc);
+
+        // ---- task 6 telemetry: which crossing did we pick, and how well is it converged? --
+        if (std::getenv("CHER_CROSS_DEBUG")) {
+          std::fprintf(stderr,
+                       "[cross dopri] bracket=[%.6g,%.6g] res=[%.4e,%.4e] tc=%.9f "
+                       "hAcc=%.6g reland=%d newton=%d hUse=%.6g planeRes=%.3e L=%.9f\n",
+                       ts[kBr], ts[kBr + 1], ds5[kBr], ds5[kBr + 1], tc, hAcc,
+                       crossingRelanding_ ? 1 : 0, nNewton, hUse,
+                       A * yq[0] + B * yq[1] - Cp, sTotal + hUse);
+        }
 
         x_impact = yq[1] * r_hat_x + yq[0] * t_hat_x;
         y_impact = yq[1] * r_hat_y + yq[0] * t_hat_y;
@@ -1286,6 +1329,15 @@ namespace corsika::cherenkov {
         }
         geometric_path = geoPrev + sTotal + hUse;
         optical_path = opPrev + (sTotal + hUse) + fGroup * (yq[4] - sigmaPrev);
+        if (rayUncert) { // per RAY, only for rays actually served
+          ++impactUncertified_;
+          ++impactUncDopri_;
+          if (sumImpact > 1.0e-3) ++impactOver1mm_;
+          double m = impactMaxSum_.load();
+          while (sumImpact > m && !impactMaxSum_.compare_exchange_weak(m, sumImpact)) {}
+          double c = impactMinCn_.load();
+          while (minCnRay < c && !impactMinCn_.compare_exchange_weak(c, minCnRay)) {}
+        }
         flush();
         return true;
       }
@@ -1372,7 +1424,7 @@ namespace corsika::cherenkov {
     double const A = t_hat_x * norm_x + t_hat_y * norm_y + t_hat_z * norm_z;
     double const Bn = r_hat_x * norm_x + r_hat_y * norm_y + r_hat_z * norm_z;
     double const Cp = plane_x * norm_x + plane_y * norm_y + plane_z * norm_z;
-    if (std::abs(A) < 1e-15 && std::abs(Bn) < 1e-15) return false;
+    if (std::abs(A) < 1e-15 && std::abs(Bn) < 1e-15) { ++trTangentRefuse_[0]; return false; }
 
     constexpr double kTauSubStep_m = 10.0;
     constexpr double kTauSubStepTransverse_m = 50.0;
@@ -1393,6 +1445,9 @@ namespace corsika::cherenkov {
     TangentGeometry const geo(*refractiveIndexTable_, fPhase);
 
     // ---- the backward-crossing branch (launch-and-continue), as in the others -----
+    // A crossing behind the launch state is a hit only within kPlaneBackTolerance_m;
+    // farther behind it is refused (counted) so the caller can fall back to the exact
+    // plane tracer from the emission.  See rayTraceSphericalToPlane() for the rationale.
     double const d_start = Bn * r0 - Cp;
     double const ddds = A * sin_theta0 + Bn * cos_theta0;
     if (std::abs(ddds) > 1.0e-12) {
@@ -1400,7 +1455,14 @@ namespace corsika::cherenkov {
       if (tPlane <= 0.0) {
         ++nPlaneCalls_;
         ++nPlaneBack_;
-        if (tPlane > -1.0) ++nPlaneTangent_;
+        double prevMin = planeMinT_.load();
+        while (tPlane < prevMin && !planeMinT_.compare_exchange_weak(prevMin, tPlane)) {}
+        if (tPlane < -kPlaneBackTolerance_m) {
+          ++nPlaneRejected_;
+          ++trTangentRefuse_[1];
+          return false;
+        }
+        ++nPlaneTangent_;
         x_impact = px + tPlane * dx;
         y_impact = py + tPlane * dy;
         z_impact = pz + tPlane * dz;
@@ -1425,18 +1487,41 @@ namespace corsika::cherenkov {
     // using it here refused every ray that dips below the dish -- which is exactly the
     // population the mode exists for.  The floor matches the regular tracers' -100 m.
     double const rGround = R_E - 100.0;
+    // The regularisation only needs a turning point to MEASURE HEIGHTS FROM; it does not
+    // need the ray ever to reach it, so the floor is *allowed* to sit below the ground.
+    // MEASURED, AND NOT WORTH IT: extending it is a 1.6x REGRESSION on the population it
+    // targets.  On the zen 88 / 119.99 km / 1e7 GeV runs (21 620 gated photons, same seed
+    // and radius, only this offset changed) the per-photon cost goes
+    //     -0.1 km (shipped)  7 908 tangent / 13 712 dopri5   7 434 evals/photon  0.893 ms
+    //     -1   km            9 287 / 12 333                   --                0.953 ms
+    //     -3   km           11 986 /  9 634                   --                1.042 ms
+    //     -10  km           20 076 /  1 544                 12 058 evals/photon  1.422 ms
+    // The reason is that the sub-ground-perigee half is the STEEP half (a ray steeper than
+    // the apparent horizon has r_t below the ground), and a steep ray is not stiff in the
+    // ordinary (r, Phi) frame at all -- so the regularised v-coordinate buys nothing there
+    // and costs extra work.  The mode's own domain is the *shallow* half, which it already
+    // served.  The floor therefore stays at the ground by default, and the offset is kept
+    // as a diagnostic knob for other geometries (e.g. a telescope pointing below the
+    // horizon): CHER_TANGENT_FLOOR_M sets it in metres (e.g. -10000), default -100.
+    static double const kFloorOffset_m = [] {
+      char const* s = std::getenv("CHER_TANGENT_FLOOR_M");
+      return s ? std::atof(s) : -100.0;
+    }();
+    double const rFloor = R_E + kFloorOffset_m;
     double rt = 0.0;
-    if (!(p > 0.0)) return false; // radial ray: nothing to regularise
+    if (!(p > 0.0)) { ++trTangentRefuse_[2]; return false; } // radial ray: nothing to regularise
     // CHEAP NECESSARY CONDITION, O(1): a turning point above the floor exists only if
     // p = q(r0) sin(psi) > q(floor).  Without this, AUTO pays a 90-iteration bracket
     // solve for every ray of a shower that is not near-horizontal -- which is the common
     // case (a 43 km muon descends at ~3 deg, so every photon fails the test).
-    if (!(p > geo.q(rGround))) {
+    if (!(p > geo.q(rFloor))) {
       ++trTangentUncertified_;
+      ++trTangentRefuse_[3];
       return false;
     }
-    if (!geo.turningRadius(p, std::max(1.0, rGround - 900.0), r0, rt)) {
+    if (!geo.turningRadius(p, std::max(1.0, rFloor - 900.0), r0, rt)) {
       ++trTangentUncertified_; // degenerate or un-bracketed: report, do not guess
+      ++trTangentRefuse_[4];
       return false;
     }
     // A turning radius below the ground does NOT invalidate the ray: it may cross the
@@ -1478,7 +1563,19 @@ namespace corsika::cherenkov {
     dp.setState(ycur);
     dp.setMinStep(dopriMinStep_m_);
 
+    // Plane distance of a STATE (Phi, s, Sigma, v) -- the dense-output version exists as
+    // planeDist(); this one takes the state vector, for the impact acceptance.
+    auto const planeDistState = [&](double const* y) {
+      double const v = y[3];
+      double const r = rt + v * v;
+      return A * (r * std::sin(y[0])) + Bn * (r * std::cos(y[0])) - Cp;
+    };
+
     std::size_t cAcc = 0, cRej = 0, cF = 0, cMinFail = 0, cCapped = 0, cCross = 0;
+    std::size_t cImpactRej = 0, cImpactOk = 0, cImpactUnc = 0; // Phase 4 step 3
+    bool rayUncert = false;
+    double sumImpact = 0.0, minCnRay = 1.0; // task 6: for the uncertified population
+    int impactTries = 0;
     double cHMin = 1.0e300, cHMax = 0.0;
     auto const flush = [&]() {
       trAccepted_ += cAcc;
@@ -1487,6 +1584,9 @@ namespace corsika::cherenkov {
       trMinStepFail_ += cMinFail;
       trCapped_ += cCapped;
       trCrossIters_ += cCross;
+      trImpactRej_ += cImpactRej;
+      trImpactOk_ += cImpactOk;
+      trImpactUncSteps_ += cImpactUnc;
       double lo = trHMin_.load();
       while (cHMin < lo && !trHMin_.compare_exchange_weak(lo, cHMin)) {}
       double hi = trHMax_.load();
@@ -1549,9 +1649,13 @@ namespace corsika::cherenkov {
     int const maxSteps = 400000;
 
     for (int step = 0; step < maxSteps; ++step) {
+      double yPrev[ND];
+      for (int i = 0; i < ND; ++i) yPrev[i] = dp.state()[i];
+      double const sPrevArc = dp.state()[1];
       double const vCur = dp.state()[3];
       if (rt + vCur * vCur <= rGround) { // hit the ground before the plane
         ++trTangentUncertified_;
+        ++trTangentRefuse_[5];
         flush();
         return false;
       }
@@ -1569,6 +1673,7 @@ namespace corsika::cherenkov {
       if (res == Dopri5Result::MinStepFailed) {
         ++cMinFail;
         ++trTangentUncertified_;
+        ++trTangentRefuse_[6];
         flush();
         return false;
       }
@@ -1577,7 +1682,64 @@ namespace corsika::cherenkov {
         h = hNext;
         continue;
       }
+
+      // ---- Phase 4 step 3: impact-weighted acceptance -------------------------------
+      // Same contract as the DOPRI plane tracer, but the state is (Phi, s, Sigma, v) with
+      // r = rt + v^2, so a local error (dPhi, dv) displaces the position by
+      //     dx = ( z_p dPhi + 2 v sin(Phi) dv ,  -x_p dPhi + 2 v cos(Phi) dv )
+      // in the (t_hat, r_hat) frame, where the plane has components (A, Bn).  Projecting
+      // through dX = dx - u (n.dx)/(n.u) is then identical to the Cartesian branch.
+      // The budget share uses the ARC LENGTH this step advanced (state[1] delta), not the
+      // step in v, because v is not an arc length here.
+      if (impactBudget_m_ > 0.0) {
+        double const* dE = dp.lastErrorVector();
+        double const vC = dp.state()[3];
+        double const rC = rt + vC * vC;
+        double const PhiC = dp.state()[0];
+        double const sPhi = std::sin(PhiC), cPhi = std::cos(PhiC);
+        double const xpC = rC * sPhi, zpC = rC * cPhi;
+        double const dxp = zpC * dE[0] + 2.0 * vC * sPhi * dE[3];
+        double const dzp = -xpC * dE[0] + 2.0 * vC * cPhi * dE[3];
+        double const sPsi = geo.sinPsi(rC, p);
+        double const cPsi =
+            ((vC >= 0.0) ? 1.0 : -1.0) * std::sqrt(std::max(0.0, 1.0 - sPsi * sPsi));
+        double const uxp = cPsi * sPhi + sPsi * cPhi;
+        double const uzp = cPsi * cPhi - sPsi * sPhi;
+        double const cn = A * uxp + Bn * uzp;  // n . u
+        double const ndx = A * dxp + Bn * dzp; // n . dx
+        double const udx = uxp * dxp + uzp * dzp;
+        double const sh = (std::fabs(cn) > 1.0e-6) ? ndx / cn : 0.0;
+        double const eHit =
+            std::sqrt(std::max(0.0, dxp * dxp + dzp * dzp - 2.0 * sh * udx + sh * sh));
+        double const dsStep = std::max(0.0, dp.state()[1] - sPrevArc);
+        double const dPl = std::fabs(planeDistState(dp.state()));
+        double const rem = std::max(dsStep, (std::fabs(cn) > 1.0e-6) ? dPl / std::fabs(cn)
+                                                                     : 1.0e9);
+        double const lim = impactBudget_m_ * ((rem > 0.0) ? dsStep / rem : 0.0);
+        if (eHit > lim) {
+          double const amp = 1.0 / std::max(std::fabs(cn), 1.0e-3);
+          double const noiseFloor = 8.0 * 2.22e-16 * std::max(1.0, rC) * amp;
+          double const limF = std::max(lim, noiseFloor);
+          double const ratio = limF / (eHit > 0.0 ? eHit : 1.0);
+          double const hNew =
+              dp.lastStepSize() * std::max(0.1, std::min(1.0, 0.9 * std::pow(ratio, 0.2)));
+          if (hNew >= dopriMinStep_m_ && impactTries < 16) {
+            dp.setState(yPrev); // undo; setState invalidates FSAL
+            h = hNew;
+            ++impactTries;
+            ++cImpactRej;
+            continue;
+          }
+          ++cImpactUnc;
+          rayUncert = true;
+        }
+        sumImpact += eHit;                             // projected error carried by this step
+        minCnRay = std::min(minCnRay, std::fabs(cn));  // amplification this ray actually saw
+        ++cImpactOk;
+      }
+
       ++cAcc;
+      impactTries = 0;
       cHMin = std::min(cHMin, dp.lastStepSize());
       cHMax = std::max(cHMax, dp.lastStepSize());
 
@@ -1646,6 +1808,15 @@ namespace corsika::cherenkov {
         geometric_path = geoPrev + yq[1];
         optical_path = opPrev + yq[1] + fGroup * yq[2];
         ++trTangentRays_; // SERVED: a failed attempt is counted only as uncertified
+        if (rayUncert) {  // per RAY, only for rays actually served
+          ++impactUncertified_;
+          ++impactUncTangent_;
+          if (sumImpact > 1.0e-3) ++impactOver1mm_;
+          double m = impactMaxSum_.load();
+          while (sumImpact > m && !impactMaxSum_.compare_exchange_weak(m, sumImpact)) {}
+          double c = impactMinCn_.load();
+          while (minCnRay < c && !impactMinCn_.compare_exchange_weak(c, minCnRay)) {}
+        }
         flush();
         return true;
       }
@@ -1664,6 +1835,7 @@ namespace corsika::cherenkov {
                           "plane [logged for the first 3 only]");
     }
     ++trTangentUncertified_;
+    ++trTangentRefuse_[7];
     flush();
     return false;
   }
@@ -1764,7 +1936,12 @@ namespace corsika::cherenkov {
     std::ofstream out(abPath_);  // truncate and write the header
     out << "id,h_emit_m,mu,lambda_nm,status_table,L_table_m,L_legacy_m,dL_rel,d_impact_m,"
            "x_table,y_table,x_legacy,y_legacy,tau_table,tau_legacy,"
-           "tau_chord_table,tau_chord_legacy,legacy_ok,tau_ref_quad,tau_ref_quad_lo\n";
+           "tau_chord_table,tau_chord_legacy,legacy_ok,tau_ref_quad,tau_ref_quad_lo,"
+           "z_table,z_legacy,plane_res_table,plane_res_legacy,plane_res_sphere,"
+           "hop_table,hop_legacy,"
+           "x_emit,y_emit,z_emit,dx_emit,dy_emit,dz_emit,"
+           "x_sphere,y_sphere,z_sphere,dx_sphere,dy_sphere,dz_sphere,"
+           "theta_obs,table_geo_path,table_opt_path\n";
     abLegacyRows_ = 0;
     std::ofstream leg(abPath_ + ".legacy.csv");
     leg << "id,h_emit_m,mu_derived,lambda_nm,tau_tracer,tau_table,tau_chord,h_impact_m,perigee\n";
@@ -1780,14 +1957,777 @@ namespace corsika::cherenkov {
         << r.dImpact << ',' << r.xTable << ',' << r.yTable << ',' << r.xLegacy << ','
         << r.yLegacy << ',' << r.tauTable << ',' << r.tauLegacy << ',' << r.tauChordTable
         << ',' << r.tauChordLegacy << ',' << r.legacyOk << ',' << r.tauRefQuad << ','
-        << r.tauRefQuadLo << '\n';
+        << r.tauRefQuadLo << ',' << r.zTable << ',' << r.zLegacy << ','
+        << r.planeResTable << ',' << r.planeResLegacy << ',' << r.planeResSphere << ','
+        << r.hopTable << ',' << r.hopLegacy << ',' << r.xEmit << ',' << r.yEmit << ','
+        << r.zEmit << ',' << r.dxEmit << ',' << r.dyEmit << ',' << r.dzEmit << ','
+        << r.xSphere << ',' << r.ySphere << ',' << r.zSphere << ',' << r.dxSphere << ','
+        << r.dySphere << ',' << r.dzSphere << ',' << r.thetaObs << ','
+        << r.tableGeoPath << ',' << r.tableOptPath << '\n';
+  }
+
+  // --- ray-tracing wall time (always on; see rayTraceSeconds()) ---------------
+  /// RAII timer for the ray-tracing paths.  Unlike CherenkovProfScope it is NOT gated on
+  /// --enable-cherenkov-profile: the cascade report subtracts this from the EAS.run() time,
+  /// so it has to be measured on every run.  Two steady_clock reads per traced ray.
+  struct RayTraceScope {
+    std::atomic<double>* acc_;
+    std::chrono::steady_clock::time_point t0_;
+    explicit RayTraceScope(std::atomic<double>* acc) noexcept
+        : acc_(acc), t0_(std::chrono::steady_clock::now()) {}
+    ~RayTraceScope() {
+      // atomic<double> has no fetch_add before C++20, so accumulate with the same
+      // compare-exchange loop the module already uses for its double counters.
+      double const dt =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0_).count();
+      double cur = acc_->load(std::memory_order_relaxed);
+      while (!acc_->compare_exchange_weak(cur, cur + dt, std::memory_order_relaxed)) {
+        // compare_exchange_weak reloads cur on failure
+      }
+    }
+    RayTraceScope(RayTraceScope const&) = delete;
+    RayTraceScope& operator=(RayTraceScope const&) = delete;
+  };
+
+  // --- one-step plane propagation for refused backward continuations ----------
+  inline double CherenkovProcess::phaseDispersionAt(double const r_abs,
+                                                    double const lambdaNm) const {
+    if (!(separableIndex_ && refractiveIndexTable_ && refractiveIndexTable_->valid())) return 1.0;
+    double const Nr = refractiveIndexTable_->N(r_abs);
+    if (!(Nr > 1.0e-12)) return 0.0;
+    auto const ng = refractiveIndexFunc_(r_abs - earthRadiusM_, lambdaNm);
+    return (ng.first - 1.0) / Nr;
+  }
+
+  inline double CherenkovProcess::rayKappaAt(double const r_abs, double const lambdaNm,
+                                             double const fPhase) const {
+    // Exactly the tracers' own curvature (their Phase 1b): table-based when usable, else the
+    // centred log-derivative of the phase index.  Sharing it is what keeps the one-step
+    // propagation from drifting away from the certified integrator it stands in for.
+    if (separableIndex_ && refractiveIndexTable_ && refractiveIndexTable_->valid()) {
+      double const Ncur = refractiveIndexTable_->N(r_abs);
+      double const nph = 1.0 + Ncur * fPhase;
+      return (nph > 1.0e-12) ? (fPhase * refractiveIndexTable_->dNdz(r_abs)) / nph : 0.0;
+    }
+    if (!refractiveIndexFunc_) return 0.0;
+    double const hh = r_abs - earthRadiusM_;
+    double const hLo = std::max(0.0, hh - 1.0);
+    double const hHi = std::max(1.0e-6, hh + 1.0);
+    double const nLo = refractiveIndexFunc_(hLo, lambdaNm).first;
+    double const nHi = refractiveIndexFunc_(hHi, lambdaNm).first;
+    if (!(nLo > 1.0e-12) || !(nHi > 1.0e-12)) return 0.0;
+    return (std::log(nHi) - std::log(nLo)) / (hHi - hLo);
+  }
+
+  inline bool CherenkovProcess::advanceStateToPlane(
+      double const x0, double const y0, double const z0, double const dx, double const dy,
+      double const dz, double const lambdaNm, double& x_impact, double& y_impact,
+      double& z_impact, double& optical_path, double& geometric_path, double& accumulated_tau,
+      double& dx_impact, double& dy_impact, double& dz_impact, double& errEstimate_m) const {
+    errEstimate_m = 0.0;
+    if (planeBackStepBudget_m_ <= 0.0 || !refractiveIndexFunc_) { return false; }  // not a call
+    ++nPlaneStepCalls_;
+
+    double const nx = telescopeBasisZ_x_, ny = telescopeBasisZ_y_, nz = telescopeBasisZ_z_;
+    auto planeDist = [&](double const x, double const y, double const z) {
+      return (x - telescopeX_m_) * nx + (y - telescopeY_m_) * ny + (z - telescopeZ_m_) * nz;
+    };
+    double const r0 = std::sqrt(x0 * x0 + y0 * y0 + z0 * z0);
+    double const fPhase0 = phaseDispersionAt(r0, lambdaNm);
+    // a(s) = kappa(r) * (r_hat - (u.r_hat) u): the tracers' direction ODE
+    auto accel = [&](double const x, double const y, double const z, double const ux,
+                     double const uy, double const uz, double& ax, double& ay, double& az) {
+      double const r = std::sqrt(x * x + y * y + z * z);
+      if (!(r > 0.0)) return false;
+      double const rx = x / r, ry = y / r, rz = z / r;
+      double const ur = ux * rx + uy * ry + uz * rz;
+      double const kappa = rayKappaAt(r, lambdaNm, fPhase0);
+      ax = kappa * (rx - ur * ux);
+      ay = kappa * (ry - ur * uy);
+      az = kappa * (rz - ur * uz);
+      return true;
+    };
+    // Roots of d0 + L s0 + 0.5 L^2 q = 0, returned as the one nearest the launch state.
+    // |q| is tiny in exactly the regime this serves, so the nearly-linear case is taken
+    // directly and the quadratic uses the cancellation-free form.
+    auto solveL = [](double const d0, double const s0, double const q, double& L) {
+      if (std::abs(q * d0) < 1.0e-12 * s0 * s0) {
+        L = -d0 / s0;
+        return true;
+      }
+      double const disc = s0 * s0 - 2.0 * q * d0;
+      if (disc < 0.0) return false;
+      double const sq = std::sqrt(disc);
+      double const sgn = (s0 >= 0.0) ? 1.0 : -1.0;
+      double const Lbig = (-s0 - sgn * sq) / q;  // no cancellation
+      double const Lsmall = (std::abs(Lbig) > 1.0e-30) ? (2.0 * d0) / (q * Lbig) : 0.0;
+      L = (std::abs(Lsmall) <= std::abs(Lbig)) ? Lsmall : Lbig;
+      return true;
+    };
+    double const d0 = planeDist(x0, y0, z0);
+    double const s0 = dx * nx + dy * ny + dz * nz;
+    if (std::abs(s0) < 1.0e-12) { ++nPlaneStepDegenerate_; return false; }  // plane in the ray
+    double ax0 = 0.0, ay0 = 0.0, az0 = 0.0;
+    if (!accel(x0, y0, z0, dx, dy, dz, ax0, ay0, az0)) { ++nPlaneStepDegenerate_; return false; }
+    double L1 = 0.0;
+    if (!solveL(d0, s0, ax0 * nx + ay0 * ny + az0 * nz, L1)) { ++nPlaneStepNoRoot_; return false; }
+    // Only the BACKWARD case is served here: a crossing ahead of the launch state belongs to
+    // the certified tracer, which already ran and refused for some other reason.
+    if (!(L1 < 0.0)) { ++nPlaneStepNoRoot_; return false; }
+
+    // The curvature varies along the step, so re-evaluate it where the step actually goes
+    // (predicted midpoint) and re-solve.  The distance between the two impact points is the
+    // step's own error estimate -- a step-doubling-lite, and what the budget gates on.
+    double const Lm = 0.5 * L1;
+    double const xm = x0 + Lm * dx + 0.5 * Lm * Lm * ax0;
+    double const ym = y0 + Lm * dy + 0.5 * Lm * Lm * ay0;
+    double const zm = z0 + Lm * dz + 0.5 * Lm * Lm * az0;
+    double axm = 0.0, aym = 0.0, azm = 0.0;
+    if (!accel(xm, ym, zm, dx + Lm * ax0, dy + Lm * ay0, dz + Lm * az0, axm, aym, azm)) {
+      ++nPlaneStepDegenerate_;
+      return false;
+    }
+    double L2 = 0.0;
+    if (!solveL(d0, s0, axm * nx + aym * ny + azm * nz, L2) || !(L2 < 0.0)) {
+      ++nPlaneStepNoRoot_;
+      return false;
+    }
+    double const xa = x0 + L1 * dx + 0.5 * L1 * L1 * ax0;
+    double const ya = y0 + L1 * dy + 0.5 * L1 * L1 * ay0;
+    double const za = z0 + L1 * dz + 0.5 * L1 * L1 * az0;
+    double const xb = x0 + L2 * dx + 0.5 * L2 * L2 * axm;
+    double const yb = y0 + L2 * dy + 0.5 * L2 * L2 * aym;
+    double const zb = z0 + L2 * dz + 0.5 * L2 * L2 * azm;
+    double const err = std::sqrt((xb - xa) * (xb - xa) + (yb - ya) * (yb - ya) +
+                                 (zb - za) * (zb - za));
+    if (err > planeBackStepBudget_m_) { ++nPlaneStepOverBudget_; return false; }
+
+    double ux = dx + L2 * axm, uy = dy + L2 * aym, uz = dz + L2 * azm;
+    double const un = std::sqrt(ux * ux + uy * uy + uz * uz);
+    if (!(un > 0.0)) { ++nPlaneStepDegenerate_; return false; }
+    ux /= un;
+    uy /= un;
+    uz /= un;
+
+    x_impact = xb;
+    y_impact = yb;
+    z_impact = zb;
+    dx_impact = ux;
+    dy_impact = uy;
+    dz_impact = uz;
+    // Backward segment bookkeeping, the same convention as the sub-tolerance branch of
+    // rayTraceSphericalToPlane: L2 < 0 shortens the geometric and optical paths and REDUCES
+    // the accumulated tau (the plane crossing is nearer the emission than the sphere impact).
+    double const hImpact = std::sqrt(xb * xb + yb * yb + zb * zb) - earthRadiusM_;
+    double const nGroup = refractiveIndexFunc_(hImpact, lambdaNm).second;
+    geometric_path += L2;
+    optical_path += nGroup * L2;
+    if (extinctionCoeffFunc_) {
+      accumulated_tau = std::max(
+          0.0, accumulated_tau - extinctionCoeffFunc_(hImpact, lambdaNm) * std::abs(L2));
+    }
+    double cur = planeStepMaxErr_.load(std::memory_order_relaxed);
+    while (err > cur &&
+           !planeStepMaxErr_.compare_exchange_weak(cur, err, std::memory_order_relaxed)) {
+    }
+    ++nPlaneStepServed_;
+    errEstimate_m = err;
+    return true;
+  }
+
+  // ---- Phase A: the certified backward continuation and the pre-cut bound ------------
+  //
+  // Why backward.  The table answers for the r = r_obs SPHERE; telescope mode needs the
+  // crossing of its PLANE.  At 88 deg the plane normal is the telescope AXIS (2 deg above
+  // horizontal), so the rays arrive nearly ALONG it (|u.n| ~ 0.999, not the cos(88 deg) =
+  // 0.035 the ground plane would give) and the plane is well conditioned -- but it sits a
+  // LONG way behind the sphere state: the two surfaces differ by the sphere's sagitta over
+  // the whole chord, and the measured walk reaches 205 km.  Geometric optics is reversible,
+  // so seeding the CERTIFIED integrator with the table's state and -u follows the same
+  // curve backwards to the same plane crossing, with no parabolic walk approximation.
+  inline bool CherenkovProcess::planeContinueBackwardFromTableState(
+      double const sx, double const sy, double const sz, double const sdx, double const sdy,
+      double const sdz, double const lambdaNm, double& x_impact, double& y_impact,
+      double& z_impact, double& segment_optical, double& segment_geometric,
+      double& segment_tau, double& dx_impact, double& dy_impact, double& dz_impact,
+      double& walk_m) const {
+    ++nPlaneHybridCalls_;
+    if (!refractiveIndexFunc_) {
+      ++nPlaneHybridFailed_;
+      return false;
+    }
+    // rayTraceSphericalToPlane ADDS to the path/tau it is handed (it snapshots the caller's
+    // values and integrates, Cherenkov.inl:571-572), so starting from ZERO returns the
+    // SEGMENT itself -- exactly the backward stretch, with no need to unscramble the sum.
+    double op = 0.0, gp = 0.0, tau = 0.0;
+    double ux = 0.0, uy = 0.0, uz = 0.0;
+    bool const ok = rayTraceSphericalToPlane(
+        sx, sy, sz, -sdx, -sdy, -sdz, telescopeX_m_, telescopeY_m_, telescopeZ_m_,
+        telescopeBasisZ_x_, telescopeBasisZ_y_, telescopeBasisZ_z_, x_impact, y_impact,
+        z_impact, op, gp, lambdaNm, tau, ux, uy, uz, 100.0);
+    if (!ok) {
+      ++nPlaneHybridFailed_;
+      return false;
+    }
+    // The integrator ran with -u, so the direction it reports is the reverse of the
+    // photon's propagation sense: flip it back before handing it on.
+    dx_impact = -ux;
+    dy_impact = -uy;
+    dz_impact = -uz;
+    segment_optical = op;
+    segment_geometric = gp;
+    segment_tau = tau;
+    walk_m = gp;
+    double cur = planeHybridMaxWalk_m_.load(std::memory_order_relaxed);
+    while (gp > cur &&
+           !planeHybridMaxWalk_m_.compare_exchange_weak(cur, gp, std::memory_order_relaxed)) {
+    }
+    ++nPlaneHybridServed_;
+    return true;
+  }
+
+  // The pre-cut.  The crossing P satisfies P = X + t u with X the table's sphere state, so
+  // the IN-PLANE displacement of P from X is exactly t * u_perp, |u_perp| = sqrt(1 - s0^2),
+  // and |p(P)| >= |p(X)| - |t| * sqrt(1 - s0^2) (reverse triangle inequality).  With the
+  // straight-line walk inflated for refraction as the bound on |t|, that inequality is a
+  // PROOF that the photon cannot land in the aperture -- so the exact trace is pure cost.
+  // The 10 m slack covers the table's own 4.2 mm position error and the plane's tilt
+  // bookkeeping with three orders of magnitude to spare; the false-cut counter is the
+  // empirical check (it must stay 0).
+  inline bool CherenkovProcess::planePreCutOutside(double const d0_m, double const s0,
+                                                   double const inPlaneOffset_m,
+                                                   double& bound_m) const {
+    constexpr double kInflate = 1.5;      // same refraction allowance as the straight gate
+    constexpr double kTMargin_m = 100.0;  // fixed walk allowance [m]
+    constexpr double kSlack_m = 10.0;     // transverse + position-error margin [m]
+    constexpr double kAperturePad_m = 1.0;
+    if (!(std::abs(s0) > 1.0e-6)) return false;  // plane in the ray: no bound to make
+    double const lEst = std::abs(d0_m) / std::abs(s0);
+    double const lMax = kInflate * lEst + kTMargin_m;
+    double const trans = std::sqrt(std::max(0.0, 1.0 - s0 * s0));
+    bound_m = inPlaneOffset_m - (lMax * trans + kSlack_m);
+    return bound_m > telescopeRadius_m_ + kAperturePad_m;
+  }
+
+  // Log bins: 1 m, 10 m, 100 m, 1 km, 3 km, 10 km, 30 km, 100 km, 300 km (last = overflow).
+  inline int CherenkovProcess::planeHistBin(double const metres) {
+    static constexpr double kEdges[kPlaneHistBins] = {1.0,   10.0,  100.0, 1.0e3, 3.0e3,
+                                                      1.0e4, 3.0e4, 1.0e5, 3.0e5};
+    double const m = std::abs(metres);
+    for (int i = 0; i < kPlaneHistBins; ++i) {
+      if (m < kEdges[i]) return i;
+    }
+    return kPlaneHistBins - 1;
+  }
+
+  inline void CherenkovProcess::planeWalkHistogram(double const metres,
+                                                   bool const preCutFired) const {
+    int const b = planeHistBin(metres);
+    planeWalkHist_[b].fetch_add(1, std::memory_order_relaxed);
+    if (preCutFired) planePreCutFiredHist_[b].fetch_add(1, std::memory_order_relaxed);
+  }
+
+  inline void CherenkovProcess::planeOffsetHistogram(double const metres) const {
+    planeOffsetHist_[planeHistBin(metres)].fetch_add(1, std::memory_order_relaxed);
+  }
+
+  // Stage 2b-0: where the photons the grid cannot index actually sit.  Edges are the
+  // class constants kPlaneOGHEdgesM (h, metres above the observer's level) and
+  // kPlaneOGMuEdges (mu).  h < 0 gets its own counter because rising emissions need a
+  // DIFFERENT axis (the launch inversion sin(theta_emit) = p/(n r_emit) < 1 stops at
+  // about -2 km for mu ~ 0.035), and h > 130 km / mu > 0.25 have overflows so the bins
+  // can never silently swallow a photon.
+  inline void CherenkovProcess::planeOutOfGridCensus(double const hGrid,
+                                                     double const mu) const {
+    if (hGrid < 0.0) {
+      planeOGHNeg_.fetch_add(1, std::memory_order_relaxed);
+    } else if (hGrid >= kPlaneOGHEdgesM[kPlaneOGHBins]) {
+      planeOGHOver_.fetch_add(1, std::memory_order_relaxed);
+    } else {
+      int b = kPlaneOGHBins - 1;
+      for (int i = 0; i < kPlaneOGHBins; ++i) {
+        if (hGrid < kPlaneOGHEdgesM[i + 1]) {
+          b = i;
+          break;
+        }
+      }
+      planeOGH_[b].fetch_add(1, std::memory_order_relaxed);
+    }
+    if (mu > kPlaneOGMuEdges[kPlaneOGMuBins]) {
+      planeOGMuOver_.fetch_add(1, std::memory_order_relaxed);
+    } else {
+      int b = kPlaneOGMuBins - 1;
+      for (int i = 0; i < kPlaneOGMuBins; ++i) {
+        if (mu < kPlaneOGMuEdges[i + 1]) {
+          b = i;
+          break;
+        }
+      }
+      planeOGMu_[b].fetch_add(1, std::memory_order_relaxed);
+    }
+  }
+
+  // ===========================================================================
+  // Plan B, Stage 2: the telescope-PLANE table
+  // ---------------------------------------------------------------------------
+  // The shell table answers where a ray crosses the r = r_obs SPHERE; telescope
+  // mode needs its PLANE, and for the grazing photons that matter the two
+  // crossings are unrelated (measured: up to 205 km apart at 88 deg), which is why
+  // the shell route ends in a continuation that mostly refuses.  PlaneRayTable
+  // tabulates the plane answer directly, built from the SAME exact tracer this
+  // process uses, so the physics is not new: the table is exact at its nodes and
+  // the two-node Hermite reproduces the in-window crossing to millimetres
+  // (measured on the 71 real 88 deg photons: 2.7 mm impact, 0.0023 ns, 71/71
+  // served, corsika_band_test/stage1_2).
+  //
+  // Contract:
+  //   * Hit      -> the crossing, inside the aperture + 1 m margin: served.
+  //   * Outside  -> a crossing outside the aperture: ALSO served, as a sound
+  //                 rejection (the caller's aperture test cuts it).  The safety net
+  //                 is the margin plus the falseReject counter, which Diag mode
+  //                 measures against the exact tracer and which must stay 0.
+  //   * NoSolution / OutOfGrid -> NOT served: the caller re-traces EXACTLY (never
+  //                 the shell continuation).  Counted by reason, never silent.
+  // The table is built at the reference wavelength 400 nm: the dispersion
+  // dependence is f_phase/f_group = 1 +- 4e-4 over the 398-402 nm proxy band,
+  // worth ~3 mm of optical path (0.01 ns) against the 1 ns gate.
+  // ---- Stage 2b: the one-off build, shared by the route and the eager preparation ----
+  // (a member function, so where it sits relative to planeTableRoute does not matter)
+  inline void CherenkovProcess::buildPlaneTableOnce_() const {
+    if (planeTableMode_ == PlaneTableMode::Off) return;
+    if (!planeState_) planeState_ = std::make_shared<PlaneTableState>();
+    PlaneTableState& ps = *planeState_;
+    std::call_once(ps.once, [&]() {
+      RayTraceScope prepScope(&rayTraceTablePrepSeconds_);
+      ps.attempted = true;
+      if (!refractiveIndexTable_ || !refractiveIndexTable_->valid()) {
+        ps.unavailableReason = "no refractive-index table";
+        return;
+      }
+      // ---- Stage 2b: the h axis, graded when hBreak_m lies inside the span ------
+      // A uniform axis cannot be both fine near the dish (dh <= ~0.6 m is what the
+      // measured dh^2 scaling needs for the in-dish accuracy) and wide enough to reach
+      // the h ~ 120 km emissions that dominate the OutOfGrid population, so above the
+      // break the axis grows geometrically.  The effective axis is reported in ps and
+      // logged, so a run always says what it used.
+      auto const envD = [](char const* const name, double const fallback) {
+        char const* const v = std::getenv(name);
+        return (v != nullptr && *v != '\0') ? std::strtod(v, nullptr) : fallback;
+      };
+      double const hMin = planeGrid_.hMin_m;
+      double const hMax = envD("PB_HMAX_M", planeGrid_.hMax_m);
+      double const hBreak = envD("PB_HBREAK_M", planeGrid_.hBreak_m);
+      double const dhLo = envD("PB_DHLO_M", planeGrid_.dhLo_m);
+      double const ratio = envD("PB_RATIO", planeGrid_.gradeRatio);
+      // ---- Stage 4: the mu axis (graded; see PlaneGrid for the measured why) ----
+      double const muMin = envD("PB_MUMIN", planeGrid_.muMin);
+      double const muMax = envD("PB_MUMAX", planeGrid_.muMax);
+      double const muBreak = envD("PB_MUBREAK", planeGrid_.muBreak);
+      double const dMuLo = envD("PB_DMULO", planeGrid_.dMuLo);
+      double const muRatio = envD("PB_MURATIO", planeGrid_.muRatio);
+      double const muExp = envD("PB_MUEXP", planeGrid_.muExp);
+      double const nMuD = envD("PB_NMU", double(planeGrid_.nMu));
+      std::size_t const nMuUniform = (nMuD >= 2.0) ? std::size_t(nMuD) : planeGrid_.nMu;
+      ps.serveMaxH_m = envD("PB_SERVEMAXH_M", planeGrid_.serveMaxH_m);
+      ps.rejectGate_m = envD("PB_GATE_M", planeGrid_.rejectGate_m);
+      ps.scanWindow = envD("PB_WINDOW", planeGrid_.scanWindow);
+      ps.gridHBreak_m = hBreak;
+      ps.gridDhLo_m = dhLo;
+      ps.gridGradeRatio = ratio;
+      // ---- both axes, built BEFORE the cache is consulted ------------------------
+      // The key mixes the axis VALUES, so any change of shape or spacing is automatically
+      // a different table (a graded axis has no single parameter that captures it).
+      std::vector<double> hAxis;
+      if (hBreak > hMin && hBreak < hMax && dhLo > 0.0) {
+        hAxis.push_back(hMin);
+        for (double h = hMin + dhLo; h < hBreak; h += dhLo) hAxis.push_back(h);
+        if (hAxis.back() < hBreak) hAxis.push_back(hBreak);
+        double const r = (ratio > 1.0) ? ratio : 1.08;
+        double h = hAxis.back();
+        for (int guard = 0; h < hMax && guard < 2000; ++guard) {
+          h *= r;
+          if (h >= hMax) break;
+          hAxis.push_back(h);
+        }
+        hAxis.push_back(hMax);
+      } else {
+        std::size_t const n = (planeGrid_.nH >= 2) ? planeGrid_.nH : 64;
+        for (std::size_t i = 0; i < n; ++i) {
+          hAxis.push_back(hMin + (hMax - hMin) * double(i) / double(n - 1));
+        }
+      }
+      std::vector<double> muAxis;
+      if (muExp > 1.0) {  // warped shape: uniform in u, mu = muMin + (muMax-muMin) u^muExp
+        for (std::size_t j = 0; j < nMuUniform; ++j) {
+          double const u = double(j) / double(nMuUniform - 1);
+          muAxis.push_back(muMin + (muMax - muMin) * std::pow(u, muExp));
+        }
+      } else if (muBreak > muMin && muBreak < muMax && dMuLo > 0.0) {  // two-level shape
+        muAxis.push_back(muMin);
+        for (double m = muMin + dMuLo; m < muBreak; m += dMuLo) muAxis.push_back(m);
+        if (muAxis.back() < muBreak) muAxis.push_back(muBreak);
+        double const r = (muRatio > 1.0) ? muRatio : 1.12;
+        double m = muAxis.back();
+        for (int guard = 0; m < muMax && guard < 2000; ++guard) {
+          m *= r;
+          if (m >= muMax) break;
+          muAxis.push_back(m);
+        }
+        muAxis.push_back(muMax);
+      } else {  // uniform (the Stage-1/2 shape)
+        for (std::size_t j = 0; j < nMuUniform; ++j) {
+          muAxis.push_back(muMin + (muMax - muMin) * double(j) / double(nMuUniform - 1));
+        }
+      }
+      ps.gridHNodes = hAxis.size();
+      ps.gridMuNodes = muAxis.size();
+      // ---- Stage 2b: the on-disk cache ------------------------------------------
+      // The key mixes EVERY build input: the pointing (so a table can never be reused for
+      // another telescope), the depth policy, the grid and serving policy, the reference
+      // wavelength, and 32 sampled N(z)/dNdz(z) pairs plus the profile's extent (two runs
+      // can share every parameter and still differ in the atmosphere).  A mismatch is a
+      // rebuild, never a silent reuse.
+      std::string cachePath;
+      std::uint64_t cacheKey = 0;
+      if (!tableCacheDir_.empty() && refractiveIndexTable_ && refractiveIndexTable_->valid()) {
+        std::uint64_t k = PlaneRayTable::kKeySeed;
+        auto mixD = [&k](double const v) { k = PlaneRayTable::mixKey(k, v); };
+        mixD(telescopeX_m_);
+        mixD(telescopeY_m_);
+        mixD(telescopeZ_m_);
+        mixD(telescopeBasisZ_x_);
+        mixD(telescopeBasisZ_y_);
+        mixD(telescopeBasisZ_z_);
+        PlaneObserverGeometry const geom =
+            makePlaneObserverGeometry({telescopeX_m_, telescopeY_m_, telescopeZ_m_});
+        mixD(geom.radius);
+        mixD(geom.nodeDepthFactor);
+        mixD(geom.nodeDepthMax_m);
+        mixD(400.0);  // the builder's reference wavelength
+        mixD(double(hAxis.size()));
+        for (double const v : hAxis) mixD(v);
+        mixD(double(muAxis.size()));
+        for (double const v : muAxis) mixD(v);
+        mixD(ps.serveMaxH_m);
+        mixD(ps.rejectGate_m);
+        mixD(ps.scanWindow);
+        mixD(double(refractiveIndexTable_->size()));
+        mixD(refractiveIndexTable_->zMin());
+        mixD(refractiveIndexTable_->zMax());
+        for (int i = 0; i < 32; ++i) {
+          double const t01 = (double(i) + 0.5) / 32.0;
+          double const z = refractiveIndexTable_->zMin() +
+                           t01 * (refractiveIndexTable_->zMax() - refractiveIndexTable_->zMin());
+          mixD(refractiveIndexTable_->N(z));
+          mixD(refractiveIndexTable_->dNdz(z));
+        }
+        cacheKey = k;
+        char nm[64] = {};
+        std::snprintf(nm, sizeof nm, "/plane_ray_table_%016llx.bin",
+                      static_cast<unsigned long long>(cacheKey));
+        cachePath = tableCacheDir_ + nm;
+        auto cached = std::make_shared<PlaneRayTable>(2, 2);
+        std::string why;
+        if (cached->loadFromFile(cachePath, cacheKey, &why)) {
+          ps.table = cached;
+          ps.available = true;
+          ps.cacheHit = true;
+          ps.buildNodes = cached->nH() * cached->nMu();
+          ps.gridHNodes = cached->nH();
+          ps.gridMuNodes = cached->nMu();
+          CORSIKA_LOGGER_INFO(logger_,
+                              "PlaneRayTable loaded from cache: {} ({}x{} nodes, key {:016x})",
+                              cachePath, cached->nH(), cached->nMu(),
+                              static_cast<unsigned long long>(cacheKey));
+          return;
+        }
+        CORSIKA_LOGGER_INFO(logger_,
+                            "PlaneRayTable cache miss ({}: {}); building and writing {}",
+                            cachePath, why, cachePath);
+      }
+      auto tab = std::make_shared<PlaneRayTable>(hAxis.size(), muAxis.size());
+      for (std::size_t i = 0; i < hAxis.size(); ++i) {
+        for (std::size_t j = 0; j < muAxis.size(); ++j) {
+          tab->setCoord(i, j, {hAxis[i], muAxis[j]});
+        }
+      }
+      tab->setApertureRadius(telescopeRadius_m_);
+      tab->setServeMaxH(ps.serveMaxH_m);
+      tab->setRejectGate(ps.rejectGate_m);
+      tab->setScanWindowFactor(ps.scanWindow);
+      PlaneObserverGeometry const obs =
+          makePlaneObserverGeometry({telescopeX_m_, telescopeY_m_, telescopeZ_m_});
+      auto const tracer = [this](double const ax0, double const ay0, double const az0,
+                                 double const aux, double const auy, double const auz,
+                                 double const apx, double const apy, double const apz,
+                                 double const anx, double const any, double const anz,
+                                 double& axh, double& ayh, double& azh, double& aopt,
+                                 double& ageo, double const alam, double& atau, double& adx,
+                                 double& ady, double& adz) {
+        return rayTraceSphericalToPlane(ax0, ay0, az0, aux, auy, auz, apx, apy, apz, anx, any,
+                                        anz, axh, ayh, azh, aopt, ageo, alam, atau, adx, ady,
+                                        adz, 100.0);
+      };
+      auto const nAtR = [this](double const r) {
+        return refractiveIndexTable_ ? (1.0 + refractiveIndexTable_->N(r)) : 1.0;
+      };
+      auto const t0 = std::chrono::steady_clock::now();
+      PlaneRayBuildStats const bst =
+          buildPlaneRayTable(*tab, obs, 400.0 /* reference wavelength */, tracer, nAtR);
+      ps.buildSeconds =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      ps.buildNodes = bst.nodes;
+      ps.buildRefused = bst.refused;
+      ps.table = tab;
+      ps.available = true;
+      CORSIKA_LOGGER_INFO(logger_,
+                          "PlaneRayTable built: {}x{} = {} nodes ({} refused) in {:.2f} s, "
+                          "aperture {:.1f} m, dish ({:.0f},{:.0f},{:.0f}) m",
+                          ps.gridHNodes, ps.gridMuNodes, bst.nodes, bst.refused,
+                          ps.buildSeconds, telescopeRadius_m_, telescopeX_m_, telescopeY_m_,
+                          telescopeZ_m_);
+      CORSIKA_LOGGER_INFO(logger_,
+                          "PlaneRayTable axis (Stage 2b/4): {} h rows in [{:.3g}, {:.3g}] m, "
+                          "break {:.3g} m (dhLo {:.3g} m), tail ratio {:.4g} | {} mu nodes in "
+                          "[{:.4g}, {:.4g}] (break {:.4g}, dMuLo {:.4g}, ratio {:.4g}, warp "
+                          "{:.3g}) | serveMaxH {:.3g} m, rejectGate {:.3g} m, scan window "
+                          "{:.3g} x LB for those rows (above serveMaxH a row only rejects)",
+                          ps.gridHNodes, hMin, hAxis.back(), ps.gridHBreak_m, ps.gridDhLo_m,
+                          ps.gridGradeRatio, ps.gridMuNodes, muMin, muMax, muBreak, dMuLo,
+                          muRatio, muExp, ps.serveMaxH_m, ps.rejectGate_m, ps.scanWindow);
+      if (!cachePath.empty()) {
+        if (tab->saveToFile(cachePath, cacheKey)) {
+          CORSIKA_LOGGER_INFO(logger_,
+                              "PlaneRayTable written to cache: {} ({}x{} nodes, key {:016x})",
+                              cachePath, tab->nH(), tab->nMu(),
+                              static_cast<unsigned long long>(cacheKey));
+        } else {
+          CORSIKA_LOGGER_WARN(logger_, "PlaneRayTable could not be written to cache: {}",
+                              cachePath);
+        }
+      }
+    });
+  }
+
+  inline void CherenkovProcess::preparePlaneTable() const { buildPlaneTableOnce_(); }
+
+  inline bool CherenkovProcess::planeTableRoute(
+      double const x0, double const y0, double const z0, double const dx, double const dy,
+      double const dz, double const lambdaNm, double& x_out, double& y_out, double& z_out,
+      double& optical_path, double& geometric_path, double& accumulated_tau, double& dir_x,
+      double& dir_y, double& dir_z, bool& usedTable, Route* route, bool& refused) const {
+    refused = false;
+    if (planeTableMode_ == PlaneTableMode::Off) return false;
+    ++planeCalls_;
+    buildPlaneTableOnce_();
+    PlaneTableState& ps = *planeState_;
+    if (!ps.available) {
+      ++planeRefusedOutOfGrid_;  // nothing was answerable at all
+      refused = true;
+      return false;
+    }
+    // ---- the photon's grid coordinates (the shell table's own convention) -----
+    // h is above the OBSERVER's level (r_emit = r_obs + h, the same convention the
+    // builder used) and mu is the Bouguer transverse parameter, so the plane table
+    // and the shell table index the same photon the same way.
+    double const rEmit = std::sqrt(x0 * x0 + y0 * y0 + z0 * z0);
+    double const rObs = std::sqrt(telescopeX_m_ * telescopeX_m_ +
+                                  telescopeY_m_ * telescopeY_m_ +
+                                  telescopeZ_m_ * telescopeZ_m_);
+    if (!(rEmit > 0.0) || !(rObs > 0.0)) return false;
+    double const hGrid = rEmit - rObs;
+    double const cRad = (x0 * dx + y0 * dy + z0 * dz) / rEmit;
+    double const sinTh = std::sqrt(std::max(0.0, 1.0 - cRad * cRad));
+    double const nEmit = 1.0 + refractiveIndexTable_->N(rEmit);
+    double const nObs = 1.0 + refractiveIndexTable_->N(rObs);
+    double const pInv = nEmit * rEmit * sinTh;
+    double const pCrit = nObs * rObs;
+    double const mu = std::sqrt(std::max(0.0, 1.0 - (pInv / pCrit) * (pInv / pCrit)));
+
+    PlaneRayTable::Photon ph;
+    ph.p0 = {x0, y0, z0};
+    ph.u = {dx, dy, dz};
+    ph.plane = {telescopeX_m_, telescopeY_m_, telescopeZ_m_};
+    ph.n = {telescopeBasisZ_x_, telescopeBasisZ_y_, telescopeBasisZ_z_};
+    ph.hEmission = hGrid;
+    ph.mu = mu;
+    PlaneRayTable::Result const r = ps.table->lookup(ph);
+
+    bool const answered =
+        (r.status == PlaneLookupStatus::Hit || r.status == PlaneLookupStatus::Outside);
+    double const ddx = r.point[0] - telescopeX_m_, ddy = r.point[1] - telescopeY_m_,
+                 ddz = r.point[2] - telescopeZ_m_;
+    double const dn =
+        ddx * telescopeBasisZ_x_ + ddy * telescopeBasisZ_y_ + ddz * telescopeBasisZ_z_;
+    double const qx = ddx - dn * telescopeBasisZ_x_, qy = ddy - dn * telescopeBasisZ_y_,
+                 qz = ddz - dn * telescopeBasisZ_z_;
+    bool const inDish =
+        answered && std::sqrt(qx * qx + qy * qy + qz * qz) <= telescopeRadius_m_;
+
+    if (answered) {
+      ++planeServed_;
+      if (inDish) ++planeServedInDish_;
+      if (r.status == PlaneLookupStatus::Outside) ++planeRejectedOutside_;
+    } else if (r.status == PlaneLookupStatus::OutOfGrid) {
+      ++planeRefusedOutOfGrid_;
+      planeOutOfGridCensus(hGrid, mu);  // Stage 2b-0: where the grid cannot follow
+      refused = true;  // -> the caller re-traces EXACTLY (never the continuation)
+    } else {
+      ++planeRefusedNoSolution_;
+      // ---- Stage 2b: log the first few refusals in full ---------------------------
+      // "The curve does not reach the plane" has three very different causes and they
+      // need different fixes (see corsika_band_test/stage2b/README.md):
+      //   * a cell mixing a REFUSED (zeroed) node  -> tabulated path ~ 0
+      //   * the crossing OUTSIDE the tabulated path -> f(s=0) and f(s=LB) share a sign
+      //   * a status bug                            -> a solved root with a large
+      //                                               in-plane distance should be Outside
+      // Twenty lines per run is enough to tell them apart and cannot flood the log.
+      std::size_t const nNS = planeNoSolLog_.fetch_add(1) + 1;
+      if (nNS <= kPlaneNoSolLogMax) {
+        CORSIKA_LOGGER_WARN(logger_,
+                            "plane table NoSolution #{}/{}: h {:.6g} m mu {:.6g} | cell "
+                            "row {} col {} (refused node: {}) | tabulated path {:.6g} m | "
+                            "f(s=0) {:.6g} m f(s=LB) {:.6g} m | in-plane {:.6g} m",
+                            nNS, kPlaneNoSolLogMax, hGrid, mu, r.gridRow, r.gridCol,
+                            r.cellHasRefusedNode ? "yes" : "no", r.tabulatedPath_m,
+                            r.planeDistStart_m, r.planeDistEnd_m, r.inPlaneDist);
+      }
+      refused = true;
+    }
+
+    // ---- Diag: measure against the exact tracer, serve nothing ---------------
+    if (planeTableMode_ == PlaneTableMode::Diag) {
+      double ex = 0.0, ey = 0.0, ez = 0.0, eopt = 0.0, egeo = 0.0, etau = 0.0;
+      double edx = 0.0, edy = 0.0, edz = 0.0;
+      if (rayTraceSphericalToPlane(x0, y0, z0, dx, dy, dz, telescopeX_m_, telescopeY_m_,
+                                   telescopeZ_m_, telescopeBasisZ_x_, telescopeBasisZ_y_,
+                                   telescopeBasisZ_z_, ex, ey, ez, eopt, egeo, lambdaNm, etau,
+                                   edx, edy, edz, 100.0)) {
+        ++planeDiagRows_;
+        double const gx = ex - telescopeX_m_, gy = ey - telescopeY_m_, gz = ez - telescopeZ_m_;
+        double const gn = gx * telescopeBasisZ_x_ + gy * telescopeBasisZ_y_ +
+                          gz * telescopeBasisZ_z_;
+        double const rx2 = gx - gn * telescopeBasisZ_x_, ry2 = gy - gn * telescopeBasisZ_y_,
+                     rz2 = gz - gn * telescopeBasisZ_z_;
+        bool const exactInDish =
+            std::sqrt(rx2 * rx2 + ry2 * ry2 + rz2 * rz2) <= telescopeRadius_m_;
+        if (answered) {
+          double const mx = r.point[0] - ex, my = r.point[1] - ey, mz = r.point[2] - ez;
+          double const dImp = std::sqrt(mx * mx + my * my + mz * mz);
+          double const dPath = std::fabs(r.geoPath - egeo);
+          double cur = planeMaxResidual_m_.load(std::memory_order_relaxed);
+          while (dImp > cur && !planeMaxResidual_m_.compare_exchange_weak(
+                                   cur, dImp, std::memory_order_relaxed)) {
+          }
+          cur = planeSumResidual_m_.load(std::memory_order_relaxed);
+          while (!planeSumResidual_m_.compare_exchange_weak(cur, cur + dImp,
+                                                            std::memory_order_relaxed)) {
+          }
+          cur = planeMaxPathResidual_m_.load(std::memory_order_relaxed);
+          while (dPath > cur && !planeMaxPathResidual_m_.compare_exchange_weak(
+                                    cur, dPath, std::memory_order_relaxed)) {
+          }
+          // THE safety net: the table answered Outside for a photon whose exact
+          // crossing was inside the dish -- a photon that would have been recorded
+          // and is lost.  This must stay 0.
+          if (r.status == PlaneLookupStatus::Outside && exactInDish) ++planeFalseReject_;
+          if (r.status == PlaneLookupStatus::Hit && !exactInDish) ++planeFalseServe_;
+        }
+      }
+      refused = false;  // diag never redirects the caller: production-identical
+      return false;
+    }
+
+    // ---- On: serve the crossing (the caller's aperture test decides) ---------
+    if (answered) {
+      x_out = r.point[0];
+      y_out = r.point[1];
+      z_out = r.point[2];
+      optical_path = r.optPath;
+      geometric_path = r.geoPath;
+      accumulated_tau = r.tau;
+      dir_x = r.dir[0];
+      dir_y = r.dir[1];
+      dir_z = r.dir[2];
+      usedTable = true;
+      if (route != nullptr) *route = Route::TablePlane;
+      return true;
+    }
+    return false;
+  }
+
+  inline CherenkovProcess::PlaneTableStats CherenkovProcess::planeTableStats() const {
+    PlaneTableStats s;
+    s.calls = planeCalls_.load();
+    s.served = planeServed_.load();
+    s.servedInDish = planeServedInDish_.load();
+    s.rejectedOutside = planeRejectedOutside_.load();
+    s.refusedNoSolution = planeRefusedNoSolution_.load();
+    s.refusedOutOfGrid = planeRefusedOutOfGrid_.load();
+    s.diagRows = planeDiagRows_.load();
+    s.falseReject = planeFalseReject_.load();
+    s.falseServe = planeFalseServe_.load();
+    s.maxResidual_m = planeMaxResidual_m_.load();
+    s.sumResidual_m = planeSumResidual_m_.load();
+    s.maxPathResidual_m = planeMaxPathResidual_m_.load();
+    if (planeState_) {
+      s.attempted = planeState_->attempted;
+      s.available = planeState_->available;
+      s.unavailableReason = planeState_->unavailableReason;
+      s.buildNodes = planeState_->buildNodes;
+      s.buildRefused = planeState_->buildRefused;
+      s.buildSeconds = planeState_->buildSeconds;
+      s.gridHNodes = planeState_->gridHNodes;
+      s.gridMuNodes = planeState_->gridMuNodes;
+      s.cacheHit = planeState_->cacheHit;
+      s.gridHBreak_m = planeState_->gridHBreak_m;
+      s.gridDhLo_m = planeState_->gridDhLo_m;
+      s.gridGradeRatio = planeState_->gridGradeRatio;
+      s.serveMaxH_m = planeState_->serveMaxH_m;
+      s.rejectGate_m = planeState_->rejectGate_m;
+    }
+    for (int i = 0; i < kPlaneOGHBins; ++i) s.outOfGridH[i] = planeOGH_[i].load();
+    for (int i = 0; i < kPlaneOGMuBins; ++i) s.outOfGridMu[i] = planeOGMu_[i].load();
+    s.outOfGridHNeg = planeOGHNeg_.load();
+    s.outOfGridHOver = planeOGHOver_.load();
+    s.outOfGridMuOver = planeOGMuOver_.load();
+    return s;
+  }
+
+  inline void CherenkovProcess::resetPlaneTableStats() const {
+    planeCalls_ = 0;
+    planeServed_ = 0;
+    planeServedInDish_ = 0;
+    planeRejectedOutside_ = 0;
+    planeRefusedNoSolution_ = 0;
+    planeRefusedOutOfGrid_ = 0;
+    planeDiagRows_ = 0;
+    planeFalseReject_ = 0;
+    planeFalseServe_ = 0;
+    planeMaxResidual_m_ = 0.0;
+    planeSumResidual_m_ = 0.0;
+    planeMaxPathResidual_m_ = 0.0;
+    for (int i = 0; i < kPlaneOGHBins; ++i) planeOGH_[i] = 0;
+    for (int i = 0; i < kPlaneOGMuBins; ++i) planeOGMu_[i] = 0;
+    planeOGHNeg_ = 0;
+    planeOGHOver_ = 0;
+    planeOGMuOver_ = 0;
+    planeNoSolLog_ = 0;
   }
 
   // --- curved ground tracing: table by default, legacy on rejection/ineligible ---
   inline bool CherenkovProcess::traceCurvedGround(
       double x0, double y0, double z0, double dx, double dy, double dz, double lambdaNm,
       double& x_ground, double& y_ground, double& z_ground, double& optical_path,
-      double& geometric_path, double& accumulated_tau, bool& usedTable) const {
+      double& geometric_path, double& accumulated_tau, bool& usedTable, Route* route) const {
+    // Which route answers this photon (see Route).  The caller uses it to attribute the
+    // aperture accept/cut to the route that produced it -- the provenance that says whether
+    // a continuation improvement can ever change the yield.
+    if (route != nullptr) *route = Route::None;
+    // The whole ray-tracing route is timed here -- gate, table lookup, exact-tracer
+    // fallbacks and the plane continuation -- so the caller can report the cascade time
+    // net of the tracing loop (it runs inside EAS.run()).  RAII: every return path counts.
+    RayTraceScope traceScope(&rayTraceSeconds_);
     usedTable = false;
     if (!curvedState_) curvedState_ = std::make_shared<CurvedTableState>();
     CurvedTableState& st = *curvedState_;
@@ -1826,6 +2766,34 @@ namespace corsika::cherenkov {
       return rayTraceSpherical(x0, y0, z0, dx, dy, dz, x_ground, y_ground, z_ground, optical_path,
                                geometric_path, lambdaNm, accumulated_tau);
     };
+
+    // ---- Plan B, Stage 2: the telescope-PLANE table answers FIRST -------------
+    // Only in Telescope mode, only when enabled.  On a serve the caller's own
+    // aperture test decides Hit vs Outside; on a refusal the photon goes STRAIGHT
+    // to the exact tracer from its emission (never the shell continuation).  The
+    // default Off never enters here, so the `off` path stays byte-identical to the
+    // old baseline.
+    if (planeTableMode_ != PlaneTableMode::Off &&
+        projectionMode_ == ProjectionMode::Telescope && enableCurvature_ &&
+        refractiveIndexTable_ && refractiveIndexTable_->valid()) {
+      bool refused = false;
+      bool const served =
+          planeTableRoute(x0, y0, z0, dx, dy, dz, lambdaNm, x_ground, y_ground, z_ground,
+                          optical_path, geometric_path, accumulated_tau, ground_dir_x,
+                          ground_dir_y, ground_dir_z, usedTable, route, refused);
+      if (served) {
+        return true;
+      }
+      if (refused) {
+        // The table was asked and could not reconstruct this photon (its grid does
+        // not span that emission height / arrival angle yet).  Fall through to the
+        // normal routes -- the shell table and its continuation still handle those
+        // photons exactly as they did before, so enabling the plane table can only
+        // ADD served photons, never remove any.
+      }
+      // Diag (and a refusal): measured, or not reconstructable -- either way fall
+      // through to the normal routes, which is why diag is production-identical.
+    }
 
     if (!prerequisites) {
       ++st.bypassed;
@@ -1934,6 +2902,9 @@ namespace corsika::cherenkov {
 
     // ---- phase 2: lazy, synchronized initialization -------------------------
     std::call_once(st.once, [&]() {
+      // One-off table setup (cache load or build + absorption table): timed separately
+      // from the per-ray tracing, so it can be reported on its own.
+      RayTraceScope prepScope(&rayTraceTablePrepSeconds_);
       st.attempted = true;
       RefractiveIndexTable const& ri = *refractiveIndexTable_;
       double const rObs = groundZ_m_;
@@ -2169,25 +3140,54 @@ namespace corsika::cherenkov {
       // the chord fallback, so "0" can never be mistaken for "small".
       ++st.absMissing;
     }
+    // A table HIT whose PLANE continuation is refused must NOT fall into the Ground-mode
+    // branch below: that branch records the table's sphere impact as the hit, which is
+    // precisely the stale position this refusal exists to remove (measured: it put 43 % of
+    // the photons outside the aperture).  Such a photon takes the exact plane tracer from
+    // the emission instead, at the bottom of this function.
+    bool planeContinuationRefused = false;
+    // Set when the one-step propagation (not the certified continuation) answered the PLANE
+    // question: it must return early exactly like `cont == true`, or the Ground-mode branch
+    // below would score the stale SPHERE position a second time (measured: it doubled the hit
+    // count, 2770 vs 2367 tableHitAbove, and cost 21 % of the recorded yield).
+    bool planeAnsweredByStep = false;
+    // ---- Phase A: candidates for the REFUSED backward cases -------------------------
+    // Declared here because the comparison against the exact tracer happens at the bottom
+    // of this function, long after the refusal is detected.  In mode Diag nothing below
+    // changes the returned answer: these are measurements on photons the exact tracer
+    // already decides, so a Diag run is production-identical by construction.
+    bool diagHybridOk = false, diagStepOk = false, diagPreCut = false;
+    double diagHybridX = 0.0, diagHybridY = 0.0, diagHybridZ = 0.0, diagHybridOpt = 0.0;
+    double diagHybridGeo = 0.0, diagHybridWalk = 0.0;
+    double diagHybridOptSeg = 0.0, diagHybridGeoSeg = 0.0;
+    double diagStepX = 0.0, diagStepY = 0.0, diagStepZ = 0.0, diagStepOpt = 0.0;
+    // Phase A2 probe: the exact trace from the EMISSION to the plane parallel to the
+    // telescope plane through the table's own impact point (see the diag block below).
+    bool probeOk = false;
+    double probeX = 0.0, probeY = 0.0, probeZ = 0.0, probeOpt = 0.0, probeGeo = 0.0;
+    double probeTau = 0.0, probeDirX = 0.0, probeDirY = 0.0, probeDirZ = 0.0;
+    // Phase A3: the same leg, launched from the EXACT state at the probe's crossing.
+    bool legOk = false;
+    double legX = 0.0, legY = 0.0, legZ = 0.0, legOpt = 0.0, legGeo = 0.0, legTau = 0.0;
+    double legDirX = 0.0, legDirY = 0.0, legDirZ = 0.0;
+    // |u.n| of the refused photon: the crossing condition number.  Near 1 the plane is
+    // perpendicular to the ray and the crossing is unique and well conditioned; small means
+    // the ray runs nearly IN the plane, where several crossings exist and the "backward"
+    // walk can pick a different one than the forward tracer.
+    double diagS0 = 0.0;
     if (r.status == CurvedRayTable::Status::Hit &&
         projectionMode_ == ProjectionMode::Telescope) {
-      // 2g-h2n: launch-and-continue.  The table answers for the r = r_obs SPHERE; the
-      // telescope needs the crossing of its PLANE.  Projecting the sphere impact onto the
-      // plane is wrong (a different point), but the state the table returns -- impact
-      // POSITION and arrival DIRECTION -- is a launch point for the certified plane
-      // tracer.  For photons that hit the dish the remaining path is short (147 m at
-      // 3100 m / 10 km, ~R otherwise), so this costs one to three RK4 steps instead of
-      // the whole 82 us trace, and nothing is dropped: there is no pre-check gate on
-      // this route, so rays that curve into the dish cannot be lost.
-      ++st.hits;
-      // split by branch: emission above r_obs is answered by the outward block, below
-      // it by the inward one (the population the below-observation work exists for)
-      if (std::sqrt(x0 * x0 + y0 * y0 + z0 * z0) >= groundZ_m_) {
-        ++st.tableHitAbove;
-      } else {
-        ++st.tableHitBelow;
-      }
-      ++st.attemptedLookups;
+      // The table answers for the r = r_obs SPHERE; the telescope needs the crossing of
+      // its PLANE.  The state the table returns -- impact POSITION and arrival DIRECTION
+      // -- is a valid launch point for the certified plane tracer, but ONLY while the
+      // plane lies ahead of it (or within kPlaneBackTolerance_m, the numerical-tangency
+      // case).  In the 30 deg / telescope configuration the plane lies
+      // 0.58 * (off-axis distance) BEHIND that point, and the old code accepted the
+      // resulting phantom crossing: 96 % of the calls (64 137 of 66 829), 43 % of the
+      // photons then lost to the aperture, the survivors displaced by up to 1.5 km with
+      // arrival times late by up to 9.5 us.  A refused continuation is NOT a drop: it
+      // falls through to the exact plane tracer from the emission below, i.e. to exactly
+      // what --disable-cherenkov-curved-table produces for that photon.
       double op = r.optical_path_m;
       double gp = r.geometric_path_m;
       double tau = tauRoute; // absorption table, or the counted chord last resort
@@ -2196,18 +3196,199 @@ namespace corsika::cherenkov {
           r.x, r.y, r.z, r.dx, r.dy, r.dz, telescopeX_m_, telescopeY_m_, telescopeZ_m_,
           telescopeBasisZ_x_, telescopeBasisZ_y_, telescopeBasisZ_z_, x_ground, y_ground,
           z_ground, op, gp, lambdaNm, tau, dcx, dcy, dcz, 100.0);
-      optical_path = op;
-      geometric_path = gp;
-      accumulated_tau = tau;
-      usedTable = true;
+      if (cont) {
+        ++st.hits;
+        if (route != nullptr) *route = Route::TableContinuation;
+        // split by branch: emission above r_obs is answered by the outward block, below
+        // it by the inward one (the population the below-observation work exists for)
+        if (std::sqrt(x0 * x0 + y0 * y0 + z0 * z0) >= groundZ_m_) {
+          ++st.tableHitAbove;
+        } else {
+          ++st.tableHitBelow;
+        }
+        optical_path = op;
+        geometric_path = gp;
+        accumulated_tau = tau;
+        usedTable = true;
+      } else {
+        // The plane lies behind the table's sphere impact (beyond kPlaneBackTolerance_m),
+        // or the continuation tracer failed.  What happens next is the mode:
+        //   Diag   -- measure the Hybrid and Step candidates against the exact tracer that
+        //             runs anyway; serve NOTHING (production-identical by construction);
+        //   Auto   -- pre-cut the provably-outside cases (no trace at all), else Hybrid,
+        //             else Step, else the exact tracer;
+        //   Hybrid -- the certified backward continuation (no walk approximation at all);
+        //   Step   -- the one-step propagation, budget-gated (see advanceStateToPlane);
+        //   Off    -- nothing: the exact plane tracer from the emission decides, i.e.
+        //             exactly what --disable-cherenkov-curved-table produces.
+        // In every case the table is never allowed to score a stale position, and never
+        // allowed to drop a photon it cannot serve.
+        //
+        // First, the two numbers that decide both the hybrid's cost and the pre-cut's reach,
+        // computed from the state the table already returned (no trace): the signed plane
+        // distance d0, the normal component s0 = u.n, the straight-line walk |t| ~ |d0/s0|
+        // (the measured walk reaches 205 km -- this is NOT a small quantity), and the
+        // IN-PLANE offset of the sphere state from the dish.
+        double const d0 = (r.x - telescopeX_m_) * telescopeBasisZ_x_ +
+                          (r.y - telescopeY_m_) * telescopeBasisZ_y_ +
+                          (r.z - telescopeZ_m_) * telescopeBasisZ_z_;
+        double const s0 = r.dx * telescopeBasisZ_x_ + r.dy * telescopeBasisZ_y_ +
+                          r.dz * telescopeBasisZ_z_;
+        double const srx = r.x - telescopeX_m_, sry = r.y - telescopeY_m_,
+                     srz = r.z - telescopeZ_m_;
+        double const sxg =
+            srx * telescopeBasisX_x_ + sry * telescopeBasisX_y_ + srz * telescopeBasisX_z_;
+        double const syg =
+            srx * telescopeBasisY_x_ + sry * telescopeBasisY_y_ + srz * telescopeBasisY_z_;
+        double const inPlaneOffset = std::sqrt(sxg * sxg + syg * syg);
+        double const walkEst = (std::abs(s0) > 1.0e-12) ? std::abs(d0 / s0) : 0.0;
+        double preCutBound_m = 0.0;
+        bool const preCutOutside = planePreCutOutside(d0, s0, inPlaneOffset, preCutBound_m);
+        diagS0 = s0;
+        planeWalkHistogram(walkEst, preCutOutside);
+        planeOffsetHistogram(inPlaneOffset);
+        // The bound's own margin: the smallest lower bound the pre-cut has computed, i.e.
+        // how close a cut ever came to the aperture.  Printed, so a cut is never silent.
+        double bcur = planePreCutBoundMin_m_.load(std::memory_order_relaxed);
+        while (preCutBound_m < bcur &&
+               !planePreCutBoundMin_m_.compare_exchange_weak(bcur, preCutBound_m,
+                                                             std::memory_order_relaxed)) {
+        }
+        diagPreCut = preCutOutside;
+
+        // ---- Diag: measure BOTH candidates on this photon, serve nothing --------------
+        if (planeBackMode_ == PlaneBackMode::Diag) {
+          double hx = 0.0, hy = 0.0, hz = 0.0, hux = 0.0, huy = 0.0, huz = 0.0;
+          double hop = 0.0, hgp = 0.0, htau = 0.0, hwalk = 0.0;
+          diagHybridOk = planeContinueBackwardFromTableState(
+              r.x, r.y, r.z, r.dx, r.dy, r.dz, lambdaNm, hx, hy, hz, hop, hgp, htau, hux,
+              huy, huz, hwalk);
+          if (diagHybridOk) {
+            diagHybridX = hx;
+            diagHybridY = hy;
+            diagHybridZ = hz;
+            diagHybridOpt = op - hop;
+            diagHybridGeo = gp - hgp;
+            diagHybridWalk = hwalk;
+            diagHybridOptSeg = hop;
+            diagHybridGeoSeg = hgp;
+          }
+          // ---- Phase A2: the parallel-plane probe ------------------------------------
+          // One extra exact trace, from the EMISSION to the plane parallel to the telescope
+          // plane but through the table's own impact point X_t.  The ray crosses it at X_t
+          // (within the table's own error), so this single call yields BOTH halves of the
+          // decomposition: the exact path emission->X_t (against the table's stored path)
+          // and the exact path X_t->telescope plane (against our reversed walk's stretch).
+          probeOk = rayTraceSphericalToPlane(
+              x0, y0, z0, dx, dy, dz, r.x, r.y, r.z, telescopeBasisZ_x_, telescopeBasisZ_y_,
+              telescopeBasisZ_z_, probeX, probeY, probeZ, probeOpt, probeGeo, lambdaNm,
+              probeTau, probeDirX, probeDirY, probeDirZ, 100.0);
+          // ---- Phase A3: the SAME leg from the EXACT state ---------------------------
+          // The probe left us at the exact ray's state at (nearly) X_t: same position to
+          // 3.55 cm, direction to 2.35e-7 rad.  Walk backwards from THERE to the telescope
+          // plane, exactly as the hybrid does from the table's state.  Same endpoints, same
+          // dispatcher (tangent -> dopri5): the launch state is the only difference, so the
+          // length difference is the state's doing -- or there is none, and the leg is fine.
+          if (probeOk) {
+            legOk = rayTraceSphericalToPlane(
+                probeX, probeY, probeZ, -probeDirX, -probeDirY, -probeDirZ, telescopeX_m_,
+                telescopeY_m_, telescopeZ_m_, telescopeBasisZ_x_, telescopeBasisZ_y_,
+                telescopeBasisZ_z_, legX, legY, legZ, legOpt, legGeo, lambdaNm, legTau,
+                legDirX, legDirY, legDirZ, 100.0);
+          }
+          double xd = 0.0, yd = 0.0, zd = 0.0, uxd = 0.0, uyd = 0.0, uzd = 0.0, sd = 0.0;
+          double opd = op, gpd = gp, taud = tau;
+          diagStepOk = advanceStateToPlane(r.x, r.y, r.z, r.dx, r.dy, r.dz, lambdaNm, xd, yd,
+                                           zd, opd, gpd, taud, uxd, uyd, uzd, sd);
+          if (diagStepOk) {
+            diagStepX = xd;
+            diagStepY = yd;
+            diagStepZ = zd;
+            diagStepOpt = opd;
+          }
+        }
+
+        // ---- Auto: the provable pre-cut, before any trace ----------------------------
+        if (planeBackMode_ == PlaneBackMode::Auto && preCutOutside) {
+          ++nPlanePreCutFired_;
+          if (route != nullptr) *route = Route::PreCut;
+          return false;  // provably unrecordable: the exact trace is pure cost
+        }
+        // ---- Serve, if the mode allows it -------------------------------------------
+        bool served = false;
+        if (planeBackMode_ == PlaneBackMode::Hybrid ||
+            planeBackMode_ == PlaneBackMode::Auto) {
+          double hx = 0.0, hy = 0.0, hz = 0.0, hux = 0.0, huy = 0.0, huz = 0.0;
+          double hop = 0.0, hgp = 0.0, htau = 0.0, hwalk = 0.0;
+          if (planeContinueBackwardFromTableState(r.x, r.y, r.z, r.dx, r.dy, r.dz, lambdaNm,
+                                                  hx, hy, hz, hop, hgp, htau, hux, huy, huz,
+                                                  hwalk)) {
+            // The photon crosses the PLANE before it reaches the sphere state, so the
+            // backward stretch is SUBTRACTED from the table's own path and tau -- the same
+            // convention as the sub-tolerance branch of rayTraceSphericalToPlane.  The
+            // helper returns the SEGMENT (its accumulators start at zero), not a total.
+            x_ground = hx;
+            y_ground = hy;
+            z_ground = hz;
+            optical_path = std::max(0.0, op - hop);
+            geometric_path = gp - hgp;
+            accumulated_tau = std::max(0.0, tau - htau);
+            ++st.hits;
+            if (std::sqrt(x0 * x0 + y0 * y0 + z0 * z0) >= groundZ_m_) {
+              ++st.tableHitAbove;
+            } else {
+              ++st.tableHitBelow;
+            }
+            if (route != nullptr) *route = Route::TableHybrid;
+            planeAnsweredByStep = true;
+            usedTable = true;
+            served = true;
+          }
+        }
+        double xs = 0.0, ys = 0.0, zs = 0.0, uxs = 0.0, uys = 0.0, uzs = 0.0, stepErr = 0.0;
+        double op2 = op, gp2 = gp, tau2 = tau;
+        bool const stepServed =
+            !served && (planeBackMode_ == PlaneBackMode::Step ||
+                        planeBackMode_ == PlaneBackMode::Auto) &&
+            advanceStateToPlane(r.x, r.y, r.z, r.dx, r.dy, r.dz, lambdaNm, xs, ys, zs, op2, gp2,
+                                tau2, uxs, uys, uzs, stepErr);
+        if (stepServed) {
+          // One step answered the PLANE question: same outputs, same above/below split and
+          // the same usedTable contract as an accepted continuation.
+          x_ground = xs;
+          y_ground = ys;
+          z_ground = zs;
+          optical_path = op2;
+          geometric_path = gp2;
+          accumulated_tau = tau2;
+          ++st.hits;
+          if (std::sqrt(x0 * x0 + y0 * y0 + z0 * z0) >= groundZ_m_) {
+            ++st.tableHitAbove;
+          } else {
+            ++st.tableHitBelow;
+          }
+          ++st.planeStepServed;
+          if (route != nullptr) *route = Route::TableStep;
+          planeAnsweredByStep = true;
+          usedTable = true;
+          served = true;
+        }
+        if (!served) {
+          ++st.planeContinuationRefused;
+          planeContinuationRefused = true;
+          if (route != nullptr) *route = Route::RefusedLegacy;
+        }
+      }
 
       // ---- step A: per-photon A/B against the plane integrator ---------------
-      // Diagnostic only: the production result above is returned unchanged, the second
-      // trace is discarded.  tau_table is the TABULATED value before this continuation
-      // added its own segment; the two chord columns are the exact integrals (§24) to
-      // each route's own impact point, which separates an optical-depth error from a
-      // geometry error.
-      if (abRows_ < abMaxRows_) {
+      // Diagnostic only, and only on the ACCEPTED continuation path (cont == true): the
+      // production result above is returned unchanged, the second trace is discarded.
+      // tau_table is the TABULATED value before this continuation added its own segment;
+      // the two chord columns are the exact integrals (§24) to each route's own impact
+      // point, which separates an optical-depth error from a geometry error.  Refused
+      // continuations are not sampled here -- they are counted
+      // (planeContinuationRefused) and take the exact route by construction.
+      if (cont && abRows_ < abMaxRows_) {
         double xl = 0.0, yl = 0.0, zl = 0.0, opl = 0.0, gpl = 0.0, taul = 0.0;
         double dlx = 0.0, dly = 0.0, dlz = 0.0;
         bool const okL = rayTraceSphericalToPlane(
@@ -2276,13 +3457,51 @@ namespace corsika::cherenkov {
         // widened geometry band affordable.
         row.tauRefQuadLo = absorptionTauQuadrature(
             lambdaNm, hEmit, groundZ_m_ - earthRadiusM_, xiAB, vRadEmitAB < 0.0, 500);
+        // ---- 2g-h2n tilt work: which route is off the PLANE? ------------------------
+        // Signed distance of each reported impact from the telescope plane, along its own
+        // normal, plus the table's own r = r_obs state and the path each tracer added.
+        // A route that really answered the plane question has 0 here; the plane is tilted
+        // in y, so x/y alone cannot tell.
+        auto const planeResidual = [&](double const px, double const py, double const pz) {
+          return (px - telescopeX_m_) * telescopeBasisZ_x_ +
+                 (py - telescopeY_m_) * telescopeBasisZ_y_ +
+                 (pz - telescopeZ_m_) * telescopeBasisZ_z_;
+        };
+        row.zTable = z_ground;
+        row.zLegacy = zl;
+        row.planeResTable = planeResidual(x_ground, y_ground, z_ground);
+        row.planeResLegacy = okL ? planeResidual(xl, yl, zl) : 0.0;
+        row.planeResSphere = planeResidual(r.x, r.y, r.z);
+        row.hopTable = gp - r.geometric_path_m;
+        row.hopLegacy = gpl;
+        row.xEmit = x0;
+        row.yEmit = y0;
+        row.zEmit = z0;
+        row.dxEmit = dx;
+        row.dyEmit = dy;
+        row.dzEmit = dz;
+        row.xSphere = r.x;
+        row.ySphere = r.y;
+        row.zSphere = r.z;
+        row.dxSphere = r.dx;
+        row.dySphere = r.dy;
+        row.dzSphere = r.dz;
+        row.thetaObs = r.theta_obs;
+        row.tableGeoPath = r.geometric_path_m;
+        row.tableOptPath = r.optical_path_m;
         writeTraceAB_(row);
         ++abRows_;
       }
-      return cont;
+      if (cont || planeAnsweredByStep) {
+        return true; // the table answered the PLANE question for this photon
+      }
+      // Fall-through: the continuation was refused (counted above), so the exact plane
+      // tracer from the emission below decides this photon -- the table is never allowed
+      // to score a stale position or to drop a photon it cannot serve.
     }
-    if (r.status == CurvedRayTable::Status::Hit) {
+    if (r.status == CurvedRayTable::Status::Hit && !planeContinuationRefused) {
       ++st.hits;
+      if (route != nullptr) *route = Route::TableContinuation;
       x_ground = r.x;
       y_ground = r.y;
       z_ground = r.z;
@@ -2300,10 +3519,409 @@ namespace corsika::cherenkov {
       usedTable = true;
       return true;
     }
-    ++st.rejected[static_cast<int>(r.status)];
+    if (r.status != CurvedRayTable::Status::Hit) {
+      ++st.rejected[static_cast<int>(r.status)];
+    }
+    // A table HIT whose PLANE continuation was refused reaches this fallback too (it is
+    // counted in planeContinuationRefused, NOT in rejected[], which is indexed by
+    // CurvedRayTable::Status and must stay a statement about the geometry table).  Either
+    // way the exact tracer decides the photon.
     bool const ok = legacy();
     if (ok) {
       ++st.legacyFallbackSucceeded;
+      // ---- Phase A: the refused population, measured on the photons themselves --------
+      // Nothing here changes the answer: x_ground/.../optical_path are the EXACT tracer's
+      // (the reference), and the two candidates were run above, on this same photon.  This
+      // is what licenses -- or forbids -- the serving modes, on the real population instead
+      // of a synthetic grid.  In mode Diag nothing is ever served, so a Diag run is
+      // production-identical by construction.
+      if (planeBackMode_ == PlaneBackMode::Diag) {
+        auto const inPlaneOf = [&](double const px, double const py, double const pz) {
+          double const qx = px - telescopeX_m_, qy = py - telescopeY_m_,
+                       qz = pz - telescopeZ_m_;
+          double const qa =
+              qx * telescopeBasisX_x_ + qy * telescopeBasisX_y_ + qz * telescopeBasisX_z_;
+          double const qb =
+              qx * telescopeBasisY_x_ + qy * telescopeBasisY_y_ + qz * telescopeBasisY_z_;
+          return std::sqrt(qa * qa + qb * qb);
+        };
+        // The pre-cut's empirical check: it may only fire on photons the aperture would
+        // have cut anyway.  A false cut is a photon lost to the yield, and must be 0.
+        if (diagPreCut && inPlaneOf(x_ground, y_ground, z_ground) <= telescopeRadius_m_) {
+          ++nPlanePreCutFalseCut_;
+        }
+        ++nPlaneDiagRows_;
+        if (diagHybridOk) {
+          ++nPlaneDiagHybridOk_;
+          double const ex = diagHybridX - x_ground, ey = diagHybridY - y_ground,
+                       ez = diagHybridZ - z_ground;
+          double const err = std::sqrt(ex * ex + ey * ey + ez * ez);
+          double const dtNs = std::fabs(diagHybridOpt - optical_path) / 299792458.0 * 1.0e9;
+          double cur = planeDiagHybridMaxErr_m_.load(std::memory_order_relaxed);
+          while (err > cur && !planeDiagHybridMaxErr_m_.compare_exchange_weak(
+                                  cur, err, std::memory_order_relaxed)) {
+          }
+          if (err >= planeDiagHybridMaxErr_m_.load(std::memory_order_relaxed)) {
+            double wcur = planeDiagHybridWorstWalk_m_.load(std::memory_order_relaxed);
+            while (diagHybridWalk > wcur && !planeDiagHybridWorstWalk_m_.compare_exchange_weak(
+                                                wcur, diagHybridWalk,
+                                                std::memory_order_relaxed)) {
+            }
+          }
+          // The PATH side: a position that matches to centimetres can still carry a length
+          // that is off by kilometres at grazing (the walk is a difference of two large
+          // numbers there).  This is the number the arrival time depends on.
+          double const geoErr = std::fabs(diagHybridGeo - geometric_path);
+          double gcur = planeDiagHybridMaxGeoErr_m_.load(std::memory_order_relaxed);
+          while (geoErr > gcur && !planeDiagHybridMaxGeoErr_m_.compare_exchange_weak(
+                                      gcur, geoErr, std::memory_order_relaxed)) {
+          }
+          if (geoErr >= planeDiagHybridMaxGeoErr_m_.load(std::memory_order_relaxed)) {
+            double wcur = planeDiagHybridGeoWorstWalk_m_.load(std::memory_order_relaxed);
+            while (diagHybridWalk > wcur &&
+                   !planeDiagHybridGeoWorstWalk_m_.compare_exchange_weak(
+                       wcur, diagHybridWalk, std::memory_order_relaxed)) {
+            }
+          }
+          cur = planeDiagHybridMaxTime_ns_.load(std::memory_order_relaxed);
+          while (dtNs > cur && !planeDiagHybridMaxTime_ns_.compare_exchange_weak(
+                                   cur, dtNs, std::memory_order_relaxed)) {
+          }
+          double tsum = planeDiagHybridOptErrSum_ns_.load(std::memory_order_relaxed);
+          while (!planeDiagHybridOptErrSum_ns_.compare_exchange_weak(tsum, tsum + dtNs,
+                                                                    std::memory_order_relaxed)) {
+          }
+          // std::atomic<double> has no fetch_add in C++17: accumulate with a CAS loop, the
+          // same pattern as RayTraceScope and planeMinT_.
+          double esum = planeDiagHybridErrSum_m_.load(std::memory_order_relaxed);
+          while (!planeDiagHybridErrSum_m_.compare_exchange_weak(esum, esum + err,
+                                                                std::memory_order_relaxed)) {
+          }
+          if (err > 0.05) ++nPlaneDiagHybridOver5cm_;
+          // The WELL-CONDITIONED subset only (|u.n| >= 0.99, i.e. the ray is within ~8 deg
+          // of the aperture normal): if the error survives here, no crossing-selection
+          // argument can excuse it and the hybrid is unusable regardless of gating.
+          if (std::abs(diagS0) >= 0.99) {
+            ++nPlaneDiagAxial_;
+            double acur = planeDiagAxialMaxErr_m_.load(std::memory_order_relaxed);
+            while (err > acur && !planeDiagAxialMaxErr_m_.compare_exchange_weak(
+                                     acur, err, std::memory_order_relaxed)) {
+            }
+            acur = planeDiagAxialMaxTime_ns_.load(std::memory_order_relaxed);
+            while (dtNs > acur && !planeDiagAxialMaxTime_ns_.compare_exchange_weak(
+                                      acur, dtNs, std::memory_order_relaxed)) {
+            }
+          }
+        }
+        // ---- S0.3: can a compact representation reproduce the crossing? -----------------
+        // Two nodes and their tangents: the emission (state known exactly, s = 0) and the A2
+        // probe's crossing (state from the exact tracer, s = probeGeo).  Cubic Hermite in the
+        // path length s, placed in space by those two states.  Then SOLVE the plane crossing
+        // on the reconstructed curve (root find on the cubic, first root along the photon) and
+        // compare BOTH the crossing point and the arc length with the exact answers.  This is
+        // the smallest representation a table could store, so it is the right thing to fail on.
+        if (probeOk && probeGeo > 1.0) {
+          double const L = probeGeo;
+          auto const eval = [&](double const s, double& px, double& py, double& pz) {
+            double const t = s / L;
+            double const t2 = t * t, t3 = t2 * t;
+            double const h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+            double const h10 = t3 - 2.0 * t2 + t;
+            double const h01 = -2.0 * t3 + 3.0 * t2;
+            double const h11 = t3 - t2;
+            px = h00 * x0 + h10 * dx * L + h01 * probeX + h11 * probeDirX * L;
+            py = h00 * y0 + h10 * dy * L + h01 * probeY + h11 * probeDirY * L;
+            pz = h00 * z0 + h10 * dz * L + h01 * probeZ + h11 * probeDirZ * L;
+          };
+          auto const planeDist = [&](double const s) {
+            double px = 0.0, py = 0.0, pz = 0.0;
+            eval(s, px, py, pz);
+            return (px - telescopeX_m_) * telescopeBasisZ_x_ +
+                   (py - telescopeY_m_) * telescopeBasisZ_y_ +
+                   (pz - telescopeZ_m_) * telescopeBasisZ_z_;
+          };
+          double sRoot = -1.0;  // first sign change along the photon, coarse scan then bisect
+          double const f0 = planeDist(0.0);
+          int const nScan = 64;
+          for (int i = 1; i <= nScan; ++i) {
+            double const sa = L * double(i - 1) / double(nScan);
+            double const sb = L * double(i) / double(nScan);
+            double const fa = (i == 1) ? f0 : planeDist(sa);
+            if (fa * planeDist(sb) <= 0.0) {
+              double lo = sa, hi = sb;
+              for (int k = 0; k < 50; ++k) {
+                double const mid = 0.5 * (lo + hi);
+                if (planeDist(lo) * planeDist(mid) <= 0.0) {
+                  hi = mid;
+                } else {
+                  lo = mid;
+                }
+              }
+              sRoot = 0.5 * (lo + hi);
+              break;
+            }
+          }
+          if (sRoot >= 0.0) {
+            double rx = 0.0, ry = 0.0, rz = 0.0;
+            eval(sRoot, rx, ry, rz);
+            double const ex = rx - x_ground, ey = ry - y_ground, ez = rz - z_ground;
+            double const pointErr = std::sqrt(ex * ex + ey * ey + ez * ez);
+            double const pathErr = std::fabs(sRoot - geometric_path);
+            ++nPlaneRepOk_;
+            auto const maxTo2 = [](std::atomic<double>& a, double const v) {
+              double cur = a.load(std::memory_order_relaxed);
+              while (v > cur && !a.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {
+              }
+            };
+            maxTo2(planeRepMaxPointErr_m_, pointErr);
+            maxTo2(planeRepMaxPathErr_m_, pathErr);
+            // is the EXACT crossing inside the dish?  (the same test as S0.1b)
+            double const cwx = x_ground - telescopeX_m_, cwy = y_ground - telescopeY_m_,
+                         cwz = z_ground - telescopeZ_m_;
+            double const cwa =
+                cwx * telescopeBasisX_x_ + cwy * telescopeBasisX_y_ + cwz * telescopeBasisX_z_;
+            double const cwb =
+                cwx * telescopeBasisY_x_ + cwy * telescopeBasisY_y_ + cwz * telescopeBasisY_z_;
+            if (std::sqrt(cwa * cwa + cwb * cwb) <= telescopeRadius_m_) {
+              maxTo2(planeRepInWindowMaxPointErr_m_, pointErr);
+              maxTo2(planeRepInWindowMaxPathErr_m_, pathErr);
+            }
+            // ---- the rejection rule's SAFETY NET -------------------------------------
+            // A table answers when the reconstructed crossing is inside the aperture (+ the
+            // margin) and REJECTS otherwise.  A rejection is sound only if the exact crossing
+            // is outside too.  With a margin far larger than the representation error
+            // (measured: 30-133 nm in-window) this count must stay 0 -- it is the number that
+            // makes "reject" safe to do without tracing.
+            double const rwx = rx - telescopeX_m_, rwy = ry - telescopeY_m_,
+                         rwz = rz - telescopeZ_m_;
+            double const rwa =
+                rwx * telescopeBasisX_x_ + rwy * telescopeBasisX_y_ + rwz * telescopeBasisX_z_;
+            double const rwb =
+                rwx * telescopeBasisY_x_ + rwy * telescopeBasisY_y_ + rwz * telescopeBasisY_z_;
+            double const repDist = std::sqrt(rwa * rwa + rwb * rwb);
+            double const exactDist = std::sqrt(cwa * cwa + cwb * cwb);
+            constexpr double kRepRejectMargin_m = 1.0;  // the table's rejection margin
+            if (repDist > telescopeRadius_m_ + kRepRejectMargin_m &&
+                exactDist <= telescopeRadius_m_) {
+              ++nPlaneRepFalseReject_;
+            }
+            maxTo2(planeRepMarginHeadroom_m_, exactDist - (repDist < telescopeRadius_m_
+                                                               ? repDist
+                                                               : telescopeRadius_m_));
+          }
+        }
+        if (diagStepOk) {
+          ++nPlaneDiagStepOk_;
+          double const ex = diagStepX - x_ground, ey = diagStepY - y_ground,
+                       ez = diagStepZ - z_ground;
+          double const err = std::sqrt(ex * ex + ey * ey + ez * ez);
+          double const dtNs = std::fabs(diagStepOpt - optical_path) / 299792458.0 * 1.0e9;
+          double cur = planeDiagStepMaxErr_m_.load(std::memory_order_relaxed);
+          while (err > cur && !planeDiagStepMaxErr_m_.compare_exchange_weak(
+                                  cur, err, std::memory_order_relaxed)) {
+          }
+          cur = planeDiagStepMaxTime_ns_.load(std::memory_order_relaxed);
+          while (dtNs > cur && !planeDiagStepMaxTime_ns_.compare_exchange_weak(
+                                   cur, dtNs, std::memory_order_relaxed)) {
+          }
+          double esum = planeDiagStepErrSum_m_.load(std::memory_order_relaxed);
+          while (!planeDiagStepErrSum_m_.compare_exchange_weak(esum, esum + err,
+                                                              std::memory_order_relaxed)) {
+          }
+          if (err > 0.05) ++nPlaneDiagStepOver5cm_;
+        }
+        // ---- Phase A2: WHERE the path error lives --------------------------------------
+        // (a) the table's stored path against the exact path to the table's own state:
+        //     if this is the 18.7 km, the table's path is the wrong quantity and our walk is
+        //     innocent; (b) the exact X_t -> plane stretch against our reversed walk: if THIS
+        //     is the 18.7 km, the walk takes a different route between the same two points.
+        // The launch-state line (position and direction error) is the bonus: it is the number
+        // the whole hybrid question has been guessing at.
+        // ---- Stage 0.2: how fast does the plane answer move with the direction? --------
+        // A plane table must resolve this with its grid.  The exact tracer is re-run from
+        // the emission with the direction nudged by +-delta along two axes transverse to it
+        // (four extra traces, ~2x the diag cost), and the change in the plane crossing and
+        // in the optical path is divided by delta.  Whatever this comes out to, it is the
+        // grid spacing the table would need for a 5 cm / 1 ns answer.
+        if (diagHybridOk) {
+          double const delta = planeGradDelta_rad_;
+          // two unit vectors transverse to the launch direction
+          double ax = -dz, ay = 0.0, az = dx;
+          double const an = std::sqrt(ax * ax + ay * ay + az * az);
+          if (an > 1.0e-12) {
+            ax /= an;
+            az /= an;
+            double const bx = dy * az - dz * ay, by = dz * ax - dx * az, bz = dx * ay - dy * ax;
+            double const maxImpact = planeGradMaxImpactPerRad_m_.load();
+            double const maxPath = planeGradMaxPathPerRad_m_.load();
+            double worstImpact = 0.0, worstPath = 0.0;
+            for (int sgn = -1; sgn <= 1; sgn += 2) {
+              for (int axis = 0; axis < 2; ++axis) {
+                double ux = dx + double(sgn) * delta * (axis == 0 ? ax : bx);
+                double uy = dy + double(sgn) * delta * (axis == 0 ? ay : by);
+                double uz = dz + double(sgn) * delta * (axis == 0 ? az : bz);
+                double const un = std::sqrt(ux * ux + uy * uy + uz * uz);
+                ux /= un;
+                uy /= un;
+                uz /= un;
+                double gx = 0.0, gy = 0.0, gz = 0.0, gop = 0.0, ggp = 0.0, gtau = 0.0;
+                double gdx = 0.0, gdy = 0.0, gdz = 0.0;
+                if (rayTraceSphericalToPlane(x0, y0, z0, ux, uy, uz, telescopeX_m_,
+                                             telescopeY_m_, telescopeZ_m_, telescopeBasisZ_x_,
+                                             telescopeBasisZ_y_, telescopeBasisZ_z_, gx, gy, gz,
+                                             gop, ggp, lambdaNm, gtau, gdx, gdy, gdz, 100.0)) {
+                  double const ex = gx - x_ground, ey = gy - y_ground, ez = gz - z_ground;
+                  double const dImp = std::sqrt(ex * ex + ey * ey + ez * ez) / delta;
+                  double const dPath = std::fabs(gop - optical_path) / delta;
+                  if (dImp > worstImpact) worstImpact = dImp;
+                  if (dPath > worstPath) worstPath = dPath;
+                }
+              }
+            }
+            ++nPlaneGradRows_;
+            // S0.1b: which side of the aperture does the EXACT crossing land on?  Only the
+            // in-window photons need accuracy; the rest only need a sound rejection.
+            double const cwx = x_ground - telescopeX_m_, cwy = y_ground - telescopeY_m_,
+                         cwz = z_ground - telescopeZ_m_;
+            double const cwa =
+                cwx * telescopeBasisX_x_ + cwy * telescopeBasisX_y_ + cwz * telescopeBasisX_z_;
+            double const cwb =
+                cwx * telescopeBasisY_x_ + cwy * telescopeBasisY_y_ + cwz * telescopeBasisY_z_;
+            bool const inWindow = std::sqrt(cwa * cwa + cwb * cwb) <= telescopeRadius_m_;
+            if (inWindow) {
+              ++nPlaneGradInRows_;
+            } else {
+              ++nPlaneGradOutRows_;
+            }
+            auto const maxTo = [inWindow](std::atomic<double>& a, double const v) {
+              (void)inWindow;
+              double cur = a.load(std::memory_order_relaxed);
+              while (v > cur && !a.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {
+              }
+            };
+            if (inWindow) {
+              maxTo(planeGradInMaxImpactPerRad_m_, worstImpact);
+              maxTo(planeGradInMaxPathPerRad_m_, worstPath);
+              if (worstImpact > 0.0) {
+                double mcur = planeGradInMinImpactPerRad_m_.load(std::memory_order_relaxed);
+                while (worstImpact < mcur &&
+                       !planeGradInMinImpactPerRad_m_.compare_exchange_weak(
+                           mcur, worstImpact, std::memory_order_relaxed)) {
+                }
+              }
+            } else {
+              maxTo(planeGradOutMaxImpactPerRad_m_, worstImpact);
+              maxTo(planeGradOutMaxPathPerRad_m_, worstPath);
+            }
+            double cur = planeGradMaxImpactPerRad_m_.load(std::memory_order_relaxed);
+            while (worstImpact > cur && !planeGradMaxImpactPerRad_m_.compare_exchange_weak(
+                                            cur, worstImpact, std::memory_order_relaxed)) {
+            }
+            cur = planeGradMaxPathPerRad_m_.load(std::memory_order_relaxed);
+            while (worstPath > cur && !planeGradMaxPathPerRad_m_.compare_exchange_weak(
+                                          cur, worstPath, std::memory_order_relaxed)) {
+            }
+            if (worstImpact > 0.0) {
+              double mcur = planeGradMinImpactPerRad_m_.load(std::memory_order_relaxed);
+              while (worstImpact < mcur && !planeGradMinImpactPerRad_m_.compare_exchange_weak(
+                                               mcur, worstImpact, std::memory_order_relaxed)) {
+              }
+            }
+            (void)maxImpact;
+            (void)maxPath;
+            double wcur = planeGradWorstWalk_m_.load(std::memory_order_relaxed);
+            while (diagHybridWalk > wcur && !planeGradWorstWalk_m_.compare_exchange_weak(
+                                                wcur, diagHybridWalk,
+                                                std::memory_order_relaxed)) {
+            }
+          }
+        }
+        if (probeOk) {
+          ++nPlaneDiagProbeOk_;
+          auto const maxUpd = [](std::atomic<double>& a, double const v) {
+            double cur = a.load(std::memory_order_relaxed);
+            while (v > cur && !a.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {
+            }
+          };
+          auto const sumUpd = [](std::atomic<double>& a, double const v) {
+            double cur = a.load(std::memory_order_relaxed);
+            while (!a.compare_exchange_weak(cur, cur + v, std::memory_order_relaxed)) {
+            }
+          };
+          double const px = probeX - r.x, py = probeY - r.y, pz = probeZ - r.z;
+          double const posErr = std::sqrt(px * px + py * py + pz * pz);
+          double dot = probeDirX * r.dx + probeDirY * r.dy + probeDirZ * r.dz;
+          dot = std::min(1.0, std::max(-1.0, dot));
+          double const dirErr = std::acos(dot);
+          double const tablePathErr = probeGeo - r.geometric_path_m;
+          double const tableOptErrNs =
+              (probeOpt - r.optical_path_m) / 299792458.0 * 1.0e9;
+          double const chord = std::sqrt((r.x - x0) * (r.x - x0) + (r.y - y0) * (r.y - y0) +
+                                         (r.z - z0) * (r.z - z0));
+          maxUpd(planeDiagProbeMaxPosErr_m_, posErr);
+          maxUpd(planeDiagProbeMaxDirErr_rad_, dirErr);
+          maxUpd(planeDiagProbeMaxTablePathErr_m_, std::fabs(tablePathErr));
+          sumUpd(planeDiagProbeTablePathErrSum_m_, tablePathErr);
+          maxUpd(planeDiagProbeMaxTableOptErr_ns_, std::fabs(tableOptErrNs));
+          // Is the table's stored path the CHORD (and is the exact one)?  A chord/arc mix-up
+          // would show as a small constant difference, not as 18 km -- this settles it.
+          maxUpd(planeDiagProbeMaxTableChordDiff_m_, std::fabs(r.geometric_path_m - chord));
+          maxUpd(planeDiagProbeMaxExactChordDiff_m_, std::fabs(probeGeo - chord));
+          sumUpd(planeDiagProbePosErrSum_m_, posErr);
+          sumUpd(planeDiagProbeDirErrSum_rad_, dirErr);
+          // The same error against the arrival angle: a smooth degradation towards the
+          // horizon is a table-resolution/interpolation question; a flat profile is not.
+          double const rr = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z);
+          double const vRad =
+              (rr > 0.0) ? (r.x * r.dx + r.y * r.dy + r.z * r.dz) / rr : 0.0;
+          double const muArr = std::sqrt(std::max(0.0, 1.0 - vRad * vRad));
+          int mb = 0;
+          if (muArr < 1.0e-3) {
+            mb = 0;
+          } else if (muArr < 1.0e-2) {
+            mb = 1;
+          } else if (muArr < 0.1) {
+            mb = 2;
+          } else {
+            mb = 3;
+          }
+          ++planeDiagProbeMuRows_[mb];
+          maxUpd(planeDiagProbeMuMaxDirErr_rad_[mb], dirErr);
+          maxUpd(planeDiagProbeMuMaxPosErr_m_[mb], posErr);
+          // ---- Phase A3: state or integrator? ------------------------------------------
+          // Control 1: the probe-derived leg against the exact stretch it should reproduce
+          //             (same ray, same endpoints) -- validates the whole apparatus.
+          // Control 2: its endpoint against the exact plane crossing.
+          // Decisive:   its length against the HYBRID leg's length -- identical endpoints and
+          //             identical dispatcher, only the launch state differs.
+          if (legOk) {
+            ++nPlaneDiagLegOk_;
+            double const exactStretch = geometric_path - probeGeo;
+            double const ctrlErr = std::fabs(legGeo - exactStretch);
+            double const lx = legX - x_ground, ly = legY - y_ground, lz = legZ - z_ground;
+            double const endVsExact = std::sqrt(lx * lx + ly * ly + lz * lz);
+            maxUpd(planeDiagLegCtrlMaxErr_m_, ctrlErr);
+            sumUpd(planeDiagLegCtrlSum_m_, legGeo - exactStretch);
+            maxUpd(planeDiagLegEndVsExactMaxErr_m_, endVsExact);
+            if (diagHybridOk) {
+              double const vsHybrid = std::fabs(legGeo - diagHybridGeoSeg);
+              maxUpd(planeDiagLegVsHybridMaxErr_m_, vsHybrid);
+              sumUpd(planeDiagLegVsHybridSum_m_, legGeo - diagHybridGeoSeg);
+              if (vsHybrid > 1000.0) ++nPlaneDiagLegVsHybridOver1km_;
+              maxUpd(planeDiagLegWorstWalk_m_, diagHybridWalk);
+            }
+          }
+          if (diagHybridOk) {
+            double const segmentErr = (geometric_path - probeGeo) - diagHybridGeoSeg;
+            double const segmentOptErrNs =
+                ((optical_path - probeOpt) - diagHybridOptSeg) / 299792458.0 * 1.0e9;
+            maxUpd(planeDiagProbeMaxSegmentErr_m_, std::fabs(segmentErr));
+            sumUpd(planeDiagProbeSegmentErrSum_m_, segmentErr);
+            maxUpd(planeDiagProbeMaxSegmentOptErr_ns_, std::fabs(segmentOptErrNs));
+            maxUpd(planeDiagProbeWorstWalk_m_, diagHybridWalk);
+          }
+        }
+      }
       // ---- WAVE 5 DECOUPLING: exact-tracer POSITION, table TAU ---------------------
       // The table refused the GEOMETRY (grazing / upgoing / beyond-critical), so the plane
       // tracer supplies the position -- 0.50 m class there, against the 4-66 m the table
@@ -2344,6 +3962,9 @@ namespace corsika::cherenkov {
     } else {
       ++st.legacyFallbackFailed;
       ++st.finalDrop;
+      // A refused continuation that the exact tracer then DROPS is the one population a
+      // continuation could ever add to the yield (see planeStepStats().refusedRouteDropped).
+      if (planeContinuationRefused) ++nPlaneRefusedRouteDropped_;
     }
     return ok;
   }
@@ -2370,6 +3991,9 @@ namespace corsika::cherenkov {
     s.finalDrop = st.finalDrop.load();
     s.tableHitAbove = st.tableHitAbove.load();
     s.tableHitBelow = st.tableHitBelow.load();
+    s.planeContinuationRefused = st.planeContinuationRefused.load();
+    s.planeStepServed = st.planeStepServed.load();
+    s.planeBackRejected = nPlaneRejected_.load();
     s.absTableTau = st.absHits.load();
     s.absSumRule = st.absSumRule.load();
     s.absFallbackTau = st.absFallbacks.load();
@@ -2400,11 +4024,19 @@ namespace corsika::cherenkov {
     st.absMissing = 0;
     st.tableHitAbove = 0;
     st.tableHitBelow = 0;
+    st.planeContinuationRefused = 0;
+    st.planeStepServed = 0;
     gatePassed_ = 0;
     gateRejected_ = 0;
     upgoingPreCut_ = 0;
     escapedAtmosphere_ = 0;
     maxStepsReached_ = 0;
+    telHits_ = 0;
+    telMisses_ = 0;
+    telParallel_ = 0;
+    telApertureCut_ = 0;
+    telHitsRefused_ = 0;
+    telApertureCutRefused_ = 0;
   }
   // ---- Phase 3: tracer counters -------------------------------------------------
   inline TracerStats CherenkovProcess::tracerStats() const {
@@ -2419,9 +4051,11 @@ namespace corsika::cherenkov {
     s.rk4Rays = trRk4Rays_.load();
     s.tangentRays = trTangentRays_.load();
     s.tangentUncertified = trTangentUncertified_.load();
+    for (int i = 0; i < 8; ++i) s.tangentRefuse[i] = trTangentRefuse_[i].load();
     s.tangentFallbacks = trTangentFallbacks_.load();
     s.impactRejections = trImpactRej_.load();
     s.impactAccepted = trImpactOk_.load();
+    s.impactUncertifiedSteps = trImpactUncSteps_.load();
     s.hMin = trHMin_.load();
     s.hMax = trHMax_.load();
     // Mean DOPRI5 step from the accumulated arc length would need another counter; the
@@ -2441,11 +4075,18 @@ namespace corsika::cherenkov {
     trDopriRays_ = 0;
     trRk4Rays_ = 0;
     trTangentRays_ = 0;
+    for (int i = 0; i < 8; ++i) trTangentRefuse_[i] = 0;
     trTangentUncertified_ = 0;
     trTangentFallbacks_ = 0;
     trImpactRej_ = 0;
     trImpactOk_ = 0;
+    trImpactUncSteps_ = 0;
     impactUncertified_ = 0;
+    impactUncDopri_ = 0;
+    impactUncTangent_ = 0;
+    impactOver1mm_ = 0;
+    impactMaxSum_ = 0.0;
+    impactMinCn_ = 1.0;
     trHMin_ = 1.0e300;
     trHMax_ = 0.0;
   }
@@ -2454,16 +4095,158 @@ namespace corsika::cherenkov {
 
   inline void CherenkovProcess::logCurvedTableStats() const {
     CurvedTableStats const s = curvedTableStats();
+    // Phase A: the refused-population counters live on the process (not on the per-run
+    // table state), so they are fetched here and printed with the route line below.
+    PlaneStepStats const ps = planeStepStats();
     std::size_t const gated = s.gatePassed + s.gateRejected;
     CORSIKA_LOGGER_INFO(
         logger_,
         "Cherenkov curved route: gate {}/{} pass ({:.3}%), table hits {} (above {}, below {}), "
+        "plane continuation refused {} (plane behind launch state: {}, one-step served {}, "
+        "hybrid served {}), "
         "rejected[upgoing={} dispersion={} grazing={} belowTable={} aboveTable={}], "
         "legacy after rejection {} ok/{} fail, blind legacy {} ok/{} fail, dropped {}",
         s.gatePassed, gated, gated ? 100.0 * double(s.gatePassed) / double(gated) : 0.0, s.hits,
-        s.tableHitAbove, s.tableHitBelow, s.rejected[5], s.rejected[7], s.rejected[8],
+        s.tableHitAbove, s.tableHitBelow, s.planeContinuationRefused, s.planeBackRejected,
+        s.planeStepServed, ps.hybridServed,
+        s.rejected[5], s.rejected[7], s.rejected[8],
         s.rejected[3], s.rejected[4], s.legacyFallbackSucceeded, s.legacyFallbackFailed,
         s.bypassedLegacySucceeded, s.bypassedLegacyFailed, s.finalDrop);
+    // ---- Phase A: the refused population, and what the candidates did on it -----------
+    // `recordedRefused` is the ENTIRE prize a better continuation could win: photons the
+    // table refused, the exact tracer re-traced, and the aperture recorded anyway.  0 means
+    // every continuation change is a pure cost optimisation and the accuracy question is
+    // moot.  `preCutFalseCut` is the empirical check on the pre-cut's bound and must be 0.
+    {
+      auto const ta = telescopeAcceptanceStats();
+      auto const ph = planeHistStats();
+      auto const binList = [](std::size_t const* const v) {
+        std::string out;
+        for (int i = 0; i < kPlaneHistBins; ++i) {
+          if (i > 0) out += "/";
+          out += std::to_string(v[i]);
+        }
+        return out;
+      };
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov refused-route provenance: recorded {} of the refused, aperture-cut {}, "
+          "exact-tracer dropped {} | hybrid calls {} served {} failed {} (longest walk {:.4g} m) "
+          "| pre-cut fired {} false-cut {} (smallest bound {:.4g} m)",
+          ta.recordedRefused, ta.apertureCutRefused, ps.refusedRouteDropped, ps.hybridCalls,
+          ps.hybridServed, ps.hybridFailed, ps.hybridMaxWalk_m, ps.preCutFired,
+          ps.preCutFalseCut, ps.preCutBoundMin_m);
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov refused-route diagnostics: rows {} | hybrid ok {} max err {:.4g} m mean "
+          "{:.4g} m over-5cm {} max dT {:.4g} ns mean dT {:.4g} ns (worst-impact walk {:.4g} m, "
+          "worst-PATH walk {:.4g} m, max |d geometric path| {:.4g} m) | one-step ok {} max err "
+          "{:.4g} m mean {:.4g} m over-5cm {} max dT {:.4g} ns",
+          ps.diagRows, ps.diagHybridOk, ps.diagHybridMaxErr_m,
+          ps.diagHybridOk ? ps.diagHybridErrSum_m / double(ps.diagHybridOk) : 0.0,
+          ps.diagHybridOver5cm, ps.diagHybridMaxTime_ns,
+          ps.diagHybridOk ? ps.diagHybridOptErrSum_ns / double(ps.diagHybridOk) : 0.0,
+          ps.diagHybridWorstWalk_m, ps.diagHybridGeoWorstWalk_m, ps.diagHybridMaxGeoErr_m,
+          ps.diagStepOk, ps.diagStepMaxErr_m,
+          ps.diagStepOk ? ps.diagStepErrSum_m / double(ps.diagStepOk) : 0.0, ps.diagStepOver5cm,
+          ps.diagStepMaxTime_ns);
+      // The well-conditioned subset: |u.n| >= 0.99, where the crossing is unique.  If the
+      // error does not survive here, the hybrid only needs a conditioning gate; if it does,
+      // the launch state itself is the limit and no continuation method can fix it.
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov refused-route well-conditioned subset (|u.n| >= 0.99): rows {} | hybrid "
+          "max impact err {:.4g} m, max dT {:.4g} ns",
+          ps.diagAxial, ps.diagAxialMaxErr_m, ps.diagAxialMaxTime_ns);
+      // Phase A2: the decomposition.  `launch state` is the table's own error at the
+      // refusal point (position and direction, measured against the exact ray on the same
+      // parallel plane); `TABLE path` is the table's stored path against the exact path to
+      // that same state (hypothesis a); `WALK` is the exact X_t -> plane stretch against our
+      // reversed walk (hypothesis b).  Whichever carries the 18.7 km is the culprit.
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov refused-route path decomposition (probe rows {}): launch state max |dpos| "
+          "{:.4g} m, max |ddir| {:.4g} rad | TABLE stored path vs exact to the same state: max "
+          "{:.4g} m, mean {:.4g} m, optical max {:.4g} ns | reversed WALK vs exact X_t->plane: "
+          "max {:.4g} m, mean {:.4g} m, optical max {:.4g} ns (worst walk {:.4g} m) | chord test: "
+          "table |path-chord| max {:.4g} m, exact |path-chord| max {:.4g} m",
+          ps.probeOk, ps.probeMaxPosErr_m, ps.probeMaxDirErr_rad, ps.probeMaxTablePathErr_m,
+          ps.probeOk ? ps.probeTablePathErrSum_m / double(ps.probeOk) : 0.0,
+          ps.probeMaxTableOptErr_ns, ps.probeMaxSegmentErr_m,
+          ps.probeOk ? ps.probeSegmentErrSum_m / double(ps.probeOk) : 0.0,
+          ps.probeMaxSegmentOptErr_ns, ps.probeWorstWalk_m, ps.probeMaxTableChordDiff_m,
+          ps.probeMaxExactChordDiff_m);
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov refused-route launch-state vs arrival angle (mu bins <1e-3, <1e-2, <0.1, "
+          ">=0.1): rows {}/{}/{}/{} | max |ddir| [rad] {:.3g} {:.3g} {:.3g} {:.3g} | max |dpos| "
+          "[m] {:.3g} {:.3g} {:.3g} {:.3g} | means over all probe rows: |dpos| {:.4g} m, |ddir| "
+          "{:.4g} rad",
+          ps.probeMuRows[0], ps.probeMuRows[1], ps.probeMuRows[2], ps.probeMuRows[3],
+          ps.probeMuMaxDirErr_rad[0], ps.probeMuMaxDirErr_rad[1], ps.probeMuMaxDirErr_rad[2],
+          ps.probeMuMaxDirErr_rad[3], ps.probeMuMaxPosErr_m[0], ps.probeMuMaxPosErr_m[1],
+          ps.probeMuMaxPosErr_m[2], ps.probeMuMaxPosErr_m[3],
+          ps.probeOk ? ps.probePosErrSum_m / double(ps.probeOk) : 0.0,
+          ps.probeOk ? ps.probeDirErrSum_rad / double(ps.probeOk) : 0.0);
+      // Phase A3: the verdict.  `CTRL` must be tiny (the probe-derived leg reproduces the
+      // exact stretch of the same ray) and `end vs exact` must be tiny (it lands on the exact
+      // plane crossing).  Then `leg vs hybrid` is the effect of the LAUNCH STATE alone:
+      // identical endpoints, identical dispatcher, only the table's state vs the exact one.
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov refused-route two-leg test (rows {}): CTRL |probe leg - exact stretch| max "
+          "{:.4g} m, mean {:.4g} m; probe-leg endpoint vs exact crossing max {:.4g} m | LEG vs "
+          "HYBRID (state-only) max {:.4g} m, mean {:.4g} m, over-1km {} (worst walk {:.4g} m)",
+          ps.legOk, ps.legCtrlMaxErr_m,
+          ps.legOk ? ps.legCtrlSum_m / double(ps.legOk) : 0.0, ps.legEndVsExactMaxErr_m,
+          ps.legVsHybridMaxErr_m,
+          ps.legOk ? ps.legVsHybridSum_m / double(ps.legOk) : 0.0, ps.legVsHybridOver1km,
+          ps.legWorstWalk_m);
+      // Stage 0.2: the grid spacing a plane table needs.  |d impact/d theta| and
+      // |d path/d theta| are what the table's angular grid must resolve: the spacing for a
+      // 5 cm impact is 0.05/maxImpact [rad], for 1 ns of time it is 0.30/maxPath [rad].
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov plane-table feasibility (Stage 0.2, rows {}, delta {:.2g} rad): "
+          "|d impact/d theta| max {:.4g} m/rad -> grid {:.3g} rad for 5 cm (min {:.4g} m/rad) | "
+          "|d path/d theta| max {:.4g} m/rad -> grid {:.3g} rad for 1 ns | worst-impact walk "
+          "{:.4g} m",
+          ps.gradRows, ps.gradDelta_rad, ps.gradMaxImpactPerRad_m,
+          (ps.gradMaxImpactPerRad_m > 0.0) ? 0.05 / ps.gradMaxImpactPerRad_m : 0.0,
+          ps.gradMinImpactPerRad_m, ps.gradMaxPathPerRad_m,
+          (ps.gradMaxPathPerRad_m > 0.0) ? 0.30 / ps.gradMaxPathPerRad_m : 0.0,
+          ps.gradWorstWalk_m);
+      // S0.1b: the numbers that decide the project.  Only the IN-WINDOW photons (whose exact
+      // crossing lands in the dish) need the table to be accurate; everything else only needs
+      // a sound rejection.  If the in-window gradients are modest, Design B is feasible.
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov plane-table feasibility SPLIT (rows {}): IN-window {} rows: |d impact| max "
+          "{:.4g} m/rad -> grid {:.3g} rad for 5 cm (min {:.4g}), |d path| max {:.4g} m/rad -> "
+          "grid {:.3g} rad for 1 ns | OUT-of-window {} rows: |d impact| max {:.4g} m/rad, |d path| "
+          "max {:.4g} m/rad",
+          ps.gradRows, ps.gradInRows, ps.gradInMaxImpactPerRad_m,
+          (ps.gradInMaxImpactPerRad_m > 0.0) ? 0.05 / ps.gradInMaxImpactPerRad_m : 0.0,
+          ps.gradInMinImpactPerRad_m, ps.gradInMaxPathPerRad_m,
+          (ps.gradInMaxPathPerRad_m > 0.0) ? 0.30 / ps.gradInMaxPathPerRad_m : 0.0,
+          ps.gradOutRows, ps.gradOutMaxImpactPerRad_m, ps.gradOutMaxPathPerRad_m);
+      // S0.3: the smallest representable table node -- state + tangent at two nodes, cubic
+      // Hermite in the path length, crossing SOLVED on the curve.  If this meets 1 cm and
+      // 0.3 m on the in-window photons, a plane table is a data problem, not a physics one.
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov plane-table representation test (S0.3, rows {}): ALL rows: |d point| max "
+          "{:.4g} m, |d path| max {:.4g} m | IN-window: |d point| max {:.4g} m, |d path| max "
+          "{:.4g} m (gates 0.05 m / 0.30 m) | rejection safety net: false rejects {} (margin 1 m), "
+          "worst in-dish headroom {:.4g} m",
+          ps.repOk, ps.repMaxPointErr_m, ps.repMaxPathErr_m, ps.repInWindowMaxPointErr_m,
+          ps.repInWindowMaxPathErr_m, ps.repFalseReject, ps.repMarginHeadroom_m);
+      CORSIKA_LOGGER_INFO(
+          logger_,
+          "Cherenkov refused-route histograms [bins 1/10/100 m, 1/3/10/30/100/300 km]: "
+          "walk |t| {} | sphere in-plane offset {} | pre-cut fired {}",
+          binList(ph.walk), binList(ph.offset), binList(ph.preCutFired));
+    }
     // tau provenance for the same population (wave 4b: the geometry table no longer
     // carries any).  These count every ray that reached the lookup, i.e. including the
     // few whose GEOMETRY the table then rejects (those go to the legacy tracer with a
@@ -3190,6 +4973,12 @@ namespace corsika::cherenkov {
     // Integrate photon production: dN/dxdλ = 2πα q² sin²θ(z,λ) / λ²
     // With dispersion, sin²θ = 1 - 1/(β² n(z,λ)²) depends on both altitude and wavelength
     double nPhotonsMean = 0.0;
+    // Fix A: per-sub-interval photon yield of this step.  Its SUM is exactly
+    // nPhotonsMean; it is reused below to draw the emission point of each bunch from the
+    // yield-weighted distribution (see useYieldWeightedEmission).  Left empty when the
+    // refractive index is constant: the yield is then uniform along the step and the
+    // legacy uniform draw is already exact.
+    std::vector<double> subIntervalYield;
     {
     CherenkovProfScope profProd(enableProfiling_, &profile_.production_s);
     if (refractiveIndexFunc_ && enableDispersion_) {
@@ -3197,6 +4986,7 @@ namespace corsika::cherenkov {
       int const nPosSamples = 10;      // spatial samples along step
       int const nLambdaSamples = 10;   // wavelength samples
       double const dLambda_cm = (lambda_max_cm - lambda_min_cm) / nLambdaSamples;
+      subIntervalYield.assign(nPosSamples, 0.0);
       
       for (int i = 0; i < nPosSamples; ++i) {
         double const frac = (i + 0.5) / nPosSamples;
@@ -3220,12 +5010,16 @@ namespace corsika::cherenkov {
         
         if (wavelengthIntegral > 0.) {
           double const photonsPerCm = 2.0 * M_PI * alpha * q * q * wavelengthIntegral;
-          nPhotonsMean += photonsPerCm * stepLength_cm / nPosSamples;
+          double const photonsSub = photonsPerCm * stepLength_cm / nPosSamples;
+          // Fix A: sub-interval i covers frac in [i/nPosSamples, (i+1)/nPosSamples).
+          subIntervalYield[i] = photonsSub;
+          nPhotonsMean += photonsSub;
         }
       }
     } else if (refractiveIndexFunc_) {
       // Altitude-dependent n but no dispersion: integrate over position only
       int const nSamples = 20;
+      subIntervalYield.assign(nSamples, 0.0);
       for (int i = 0; i < nSamples; ++i) {
         double const frac = (i + 0.5) / nSamples;
         auto const posIntegrate = posPre + displacement * frac;
@@ -3237,7 +5031,10 @@ namespace corsika::cherenkov {
         if (sinTheta2_integrate > 0.) {
           double const photonsPerCm_integrate = 2.0 * M_PI * alpha * q * q * sinTheta2_integrate *
                                                  (1.0 / lambda_min_cm - 1.0 / lambda_max_cm);
-          nPhotonsMean += photonsPerCm_integrate * stepLength_cm / nSamples;
+          double const photonsSub = photonsPerCm_integrate * stepLength_cm / nSamples;
+          // Fix A: sub-interval i covers frac in [i/nSamples, (i+1)/nSamples).
+          subIntervalYield[i] = photonsSub;
+          nPhotonsMean += photonsSub;
         }
       }
     } else {
@@ -3255,6 +5052,45 @@ namespace corsika::cherenkov {
       return corsika::ProcessReturn::Ok;
     }
 
+    // ---- Fix A: yield-weighted emission-point distribution ---------------------------
+    // The quadrature above already answers "how much light is produced inside
+    // sub-interval i of this step".  Reuse it as the sampling distribution for the
+    // emission POINT of the bunches, so the light is emitted where it is produced
+    // (dN/ds ∝ n(z)-1 ∝ air density) instead of uniformly along the step.  Without this,
+    // a step that spans a large density range smears its photons over tens of km: the
+    // TOTAL stays correct, but the altitude distribution - and with it any small-aperture
+    // yield - becomes a lottery that changes with the random-number seed.  This is
+    // exactly what happens in this application, where the muon can cross the whole
+    // atmosphere in a single tracking step.
+    // The sum of the weights IS nPhotonsMean, so the photon number, its Poisson draw and
+    // the bunch weights are all untouched by this change.
+    std::vector<double> emissionCdf;   // normalised cumulative sub-interval yields
+    if (enableYieldWeightedEmission_ && subIntervalYield.size() > 1) {
+      // A step whose yield profile is flat (constant density / constant refractive index)
+      // is already sampled exactly by the uniform draw, so keep the legacy path there: the
+      // fix must not change anything - not even the random-number stream - where it cannot
+      // help.
+      double const yieldMin =
+          *std::min_element(subIntervalYield.begin(), subIntervalYield.end());
+      double const yieldMax =
+          *std::max_element(subIntervalYield.begin(), subIntervalYield.end());
+      if (yieldMax > 0.0 && (yieldMax - yieldMin) > 1.0e-6 * yieldMax) {
+        double acc = 0.0;
+        emissionCdf.resize(subIntervalYield.size());
+        for (std::size_t i = 0; i < subIntervalYield.size(); ++i) {
+          acc += subIntervalYield[i];
+          emissionCdf[i] = acc;
+        }
+        if (acc > 0.0) {
+          for (auto& c : emissionCdf) { c /= acc; }
+          emissionCdf.back() = 1.0;   // round-off guard for the inverse-CDF search
+        } else {
+          emissionCdf.clear();        // no light in this step: keep the uniform draw
+        }
+      }
+    }
+    bool const useYieldWeightedEmission = !emissionCdf.empty();
+
     auto& rng = RNGManager<>::getInstance().getRandomStream("cascade");
     std::poisson_distribution<int> poissonDist(nPhotonsMean);
     int nPhotons = poissonDist(rng);
@@ -3268,10 +5104,12 @@ namespace corsika::cherenkov {
     // Calculate weight per bunch (number of photons each bunch represents)
     double const weightPerBunch = static_cast<double>(nPhotons) / static_cast<double>(nBunches);
 
-    // Counters for debugging telescope mode
-    int hitCounter = 0;
-    int missCounter = 0;
-    int parallelCounter = 0;  // photons traveling parallel to telescope plane
+    // Telescope-mode acceptance counters.  These are process-level atomics, NOT function
+    // locals: doContinuous() runs once per step, so a local would only ever describe the
+    // last step, and -- more importantly -- the aperture cut below used to be counted
+    // into a local that nobody ever printed, which is how the launch-and-continue bug
+    // silently removed 43 % of the photons.  They are reported by the driver at the end
+    // of the run (telescopeAcceptanceStats()).
 
     if (!recorder_) {
       return corsika::ProcessReturn::Ok;
@@ -3390,6 +5228,23 @@ namespace corsika::cherenkov {
 
     std::uniform_real_distribution<double> posDist(0., 1.);
     std::uniform_real_distribution<double> phiDist(0., 2.0 * M_PI);
+
+    // Fix A: draw the emission fraction along the step.  The sub-interval is chosen with
+    // probability proportional to the light produced inside it, then the position within
+    // that sub-interval is uniform - so the emitted bunches follow the production profile
+    // at the resolution of the quadrature (10 or 20 sub-intervals) whatever the step
+    // length.  Falls back to the legacy uniform draw when the step carries no positional
+    // information (constant refractive index) or when the fix is switched off
+    // (--cherenkov-uniform-emission).
+    auto const drawEmissionFraction = [&]() -> double {
+      if (!useYieldWeightedEmission) { return posDist(rng); }
+      double const u = posDist(rng);
+      std::size_t const nSub = emissionCdf.size();
+      std::size_t idx = 0;
+      while (idx + 1 < nSub && emissionCdf[idx] < u) { ++idx; }
+      double const within = posDist(rng);
+      return (static_cast<double>(idx) + within) / static_cast<double>(nSub);
+    };
     
     // Pre-compute constants for 1/λ² wavelength sampling (inverse transform method)
     double const lambda_min_inv = 1.0 / fLambdaMin;
@@ -3402,7 +5257,7 @@ namespace corsika::cherenkov {
     if (enableProfiling_) { profile_.bunches += static_cast<std::size_t>(nBunches); }
     CherenkovProfScope profLoop(enableProfiling_, &profile_.bunchloop_s);
     for (int i = 0; i < nBunches; ++i) {
-      double const frac = posDist(rng);
+      double const frac = drawEmissionFraction();
       auto const posEmit = posPre + displacement * frac;
 
       double const x0 = posEmit.getX() / 1_m;
@@ -3455,6 +5310,10 @@ namespace corsika::cherenkov {
       double xg, yg, zg;
       double det_x_world = 0.0, det_y_world = 0.0, det_z_world = 0.0;  // world coords for travel time integration
       bool used_ray_trace = false;
+      // Phase A provenance: did this photon take the REFUSED route (table hit, plane
+      // continuation refused, exact re-trace from the emission)?  Set by the tracer call
+      // below and read by the aperture test, which is where the yield is decided.
+      bool routeRefused = false;
       double ray_optical_path = 0.0;   // only valid when used_ray_trace
       double ray_geom_path = 0.0;      // only valid when used_ray_trace
 
@@ -3568,7 +5427,7 @@ namespace corsika::cherenkov {
         // Skip expensive curved ray tracing if straight-line check failed
         if (!passesPreCheck) {
           ++gateRejected_;
-          missCounter++;
+          ++telMisses_;
           continue;
         }
         ++gatePassed_;
@@ -3597,7 +5456,7 @@ namespace corsika::cherenkov {
             double const cosRadial = (x0 * dx + y0 * dy + z0 * dz) / rEmitCut;
             if (cosRadial >= 0.0 && rEmitCut > rObsCut + telescopeRadius_m_) {
               ++upgoingPreCut_;
-              ++missCounter;
+              ++telMisses_;
               continue;
             }
           }
@@ -3609,9 +5468,15 @@ namespace corsika::cherenkov {
         // tau is available, which decides who owns the absorption draw.
         if (enableCurvature_ && refractiveIndexFunc_) {
           bool used_table_route = false;
+          Route route = Route::None;
           bool const hit = traceCurvedGround(x0, y0, z0, dx, dy, dz, lambdaNm, det_x_world,
                                             det_y_world, det_z_world, ray_optical_path,
-                                            ray_geom_path, ray_accumulated_tau, used_table_route);
+                                            ray_geom_path, ray_accumulated_tau, used_table_route,
+                                            &route);
+          // Phase A provenance: the refused population (table hit, plane continuation
+          // refused, exact re-trace from the emission) is the only one whose accuracy a
+          // better continuation could change, so every accept/cut below is attributed to it.
+          routeRefused = (route == Route::RefusedLegacy);
           if (hit) {
             used_ray_trace = true;
             // The tracer always returns tau and NEVER samples (deterministic
@@ -3638,13 +5503,13 @@ namespace corsika::cherenkov {
               dz * tel_z_z;
 
           if (std::abs(den) < 1e-10) {
-            parallelCounter++;
+            ++telParallel_;
             continue;
           }
 
           double const t_int = num / den;
           if (t_int <= 0.) {
-            missCounter++;
+            ++telMisses_;
             continue;
           }
 
@@ -3669,11 +5534,14 @@ namespace corsika::cherenkov {
         // Apply radius cut
         double const dist_from_center = std::sqrt(xg*xg + yg*yg);
         if (dist_from_center > telescopeRadius_m_) {
-          missCounter++;
+          ++telMisses_;
+          ++telApertureCut_;  // the loss that used to be invisible (see the member comment)
+          if (routeRefused) ++telApertureCutRefused_;
           continue;
         }
         
-        hitCounter++;
+        ++telHits_;
+        if (routeRefused) ++telHitsRefused_;  // the refused photons that ARE recorded
         
         // Transform photon direction from world to telescope coordinates
         dx_out = dx * tel_x_x + dy * tel_x_y + dz * tel_x_z;
@@ -3945,9 +5813,26 @@ namespace corsika::cherenkov {
       double const pathLengthForRecording = used_ray_trace ? ray_optical_path : 
                                              (path_len + (delay_ns * c_light / 1e9));
       CherenkovProfScope profRec(enableProfiling_, &profile_.recorder_s);
+      // ---- task 6 diagnostic: dump the INPUT ray of every recorded hit --------------
+      // A CSV row contains outputs only.  With CHER_DUMP_RAYS=<path> each recorded hit gets
+      // one line carrying the emission state that produced it, so a hit can be isolated and
+      // replayed as a standalone regression case (phase4_plan.md, "rows 676/677").
+      if (char const* dumpPath = std::getenv("CHER_DUMP_RAYS")) {
+        static std::FILE* fp = std::fopen(dumpPath, "a");
+        if (fp) {
+          std::fprintf(fp,
+                       "%.10g %.10g %.10g %.12g %.12g %.12g %.12g %.10g %.10g %.10g %.10g "
+                       "%.10g %.10g %.12g %.12g %.12g %.12g %.12g %.12g\n",
+                       xg, yg, zg, x0, y0, z0, dx, dy, dz, lambdaNm, pathLengthForRecording,
+                       totalTime_ns, weightOut, telescopeX_m_, telescopeY_m_, telescopeZ_m_,
+                       telescopeBasisZ_x_, telescopeBasisZ_y_, telescopeBasisZ_z_);
+          std::fflush(fp);
+        }
+      }
       recorder_(xg, yg, zg, lambdaNm, z0_above_sea_level, dx_out, dy_out, dz_out,
             dx, dy, dz,
-            totalTime_ns, weightOut, n_local, pathLengthForRecording);
+            totalTime_ns, weightOut, n_local, pathLengthForRecording,
+            static_cast<int>(get_PDG(projectile.getPID())));
       if (enableProfiling_) { ++profile_.recorded; }
     }
 

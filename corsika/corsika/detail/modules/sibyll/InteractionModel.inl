@@ -15,31 +15,38 @@
 
 namespace corsika::sibyll {
 
-  inline InteractionModel::InteractionModel(std::set<Code> const& nuccomp,
-                                            std::set<Code> const& list)
+  template <typename Sibyll, typename Nuclib>
+  inline InteractionModel<Sibyll, Nuclib>::InteractionModel(
+      std::set<corsika::Code> const& nuccomp, std::set<corsika::Code> const& list)
       : hadronSibyll_{list}
       , nuclearSibyll_{hadronSibyll_, nuccomp} {}
 
-  inline HadronInteractionModel& InteractionModel::getHadronInteractionModel() {
+  template <typename Sibyll, typename Nuclib>
+  inline typename InteractionModel<Sibyll, Nuclib>::hadron_interaction_model_type&
+  InteractionModel<Sibyll, Nuclib>::getHadronInteractionModel() {
     return hadronSibyll_;
   }
 
-  inline HadronInteractionModel const& InteractionModel::getHadronInteractionModel()
-      const {
+  template <typename Sibyll, typename Nuclib>
+  inline typename InteractionModel<Sibyll, Nuclib>::hadron_interaction_model_type const&
+  InteractionModel<Sibyll, Nuclib>::getHadronInteractionModel() const {
     return hadronSibyll_;
   }
 
-  inline typename InteractionModel::nuclear_model_type&
-  InteractionModel::getNuclearInteractionModel() {
+  template <typename Sibyll, typename Nuclib>
+  inline typename InteractionModel<Sibyll, Nuclib>::nuclear_model_type&
+  InteractionModel<Sibyll, Nuclib>::getNuclearInteractionModel() {
     return nuclearSibyll_;
   }
 
-  inline typename InteractionModel::nuclear_model_type const&
-  InteractionModel::getNuclearInteractionModel() const {
+  template <typename Sibyll, typename Nuclib>
+  inline typename InteractionModel<Sibyll, Nuclib>::nuclear_model_type const&
+  InteractionModel<Sibyll, Nuclib>::getNuclearInteractionModel() const {
     return nuclearSibyll_;
   }
 
-  inline CrossSectionType InteractionModel::getCrossSection(
+  template <typename Sibyll, typename Nuclib>
+  inline CrossSectionType InteractionModel<Sibyll, Nuclib>::getCrossSection(
       Code projCode, Code targetCode, FourMomentum const& proj4mom,
       FourMomentum const& target4mom) const {
     if (is_nucleus(projCode))
@@ -50,10 +57,11 @@ namespace corsika::sibyll {
                                                          target4mom);
   }
 
+  template <typename Sibyll, typename Nuclib>
   inline std::tuple<CrossSectionType, CrossSectionType>
-  InteractionModel::getCrossSectionInelEla(Code projCode, Code targetCode,
-                                           FourMomentum const& proj4mom,
-                                           FourMomentum const& target4mom) const {
+  InteractionModel<Sibyll, Nuclib>::getCrossSectionInelEla(
+      Code projCode, Code targetCode, FourMomentum const& proj4mom,
+      FourMomentum const& target4mom) const {
     if (is_nucleus(projCode))
       return {getNuclearInteractionModel().getCrossSection(projCode, targetCode, proj4mom,
                                                            target4mom),
@@ -63,11 +71,11 @@ namespace corsika::sibyll {
                                                                 proj4mom, target4mom);
   }
 
+  template <typename Sibyll, typename Nuclib>
   template <typename TSecondaries>
-  inline void InteractionModel::doInteraction(TSecondaries& view, Code projCode,
-                                              Code targetCode,
-                                              FourMomentum const& proj4mom,
-                                              FourMomentum const& target4mom) {
+  inline void InteractionModel<Sibyll, Nuclib>::doInteraction(
+      TSecondaries& view, Code projCode, Code targetCode, FourMomentum const& proj4mom,
+      FourMomentum const& target4mom) {
     if (is_nucleus(projCode))
       return getNuclearInteractionModel().doInteraction(view, projCode, targetCode,
                                                         proj4mom, target4mom);

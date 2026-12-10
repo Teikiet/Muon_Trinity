@@ -67,8 +67,19 @@ CORSIKA_ADD_TEST (testCherenkovTangentTracer SOURCES testCherenkovTangentTracer.
 # (the shallow rays are the ones the plain tolerance rule cannot see).
 CORSIKA_ADD_TEST (testCherenkovImpactController SOURCES testCherenkovImpactController.cpp)
 
+# Task 8 step 1: prove the harness sees the EXACT production refractive-index table
+# (loads the application's CHER_DUMP_TABLE export; skips when absent).
+CORSIKA_ADD_TEST (testCherenkovProdTable SOURCES testCherenkovProdTable.cpp)
+
+# Task 8 step 3: the independent referee (Bouguer invariant + cell-explicit quadrature +
+# own surface root find) gated at < 0.1 mm reference uncertainty.
+CORSIKA_ADD_TEST (testCherenkovRefereeGate SOURCES testCherenkovRefereeGate.cpp)
+
 target_compile_definitions (
   testModules
   PRIVATE
   REFDATADIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
+
+# Task 8: frozen fixtures for the two provisional above-ceiling rays.
+CORSIKA_ADD_TEST (testCherenkovRefereeFixtures SOURCES testCherenkovRefereeFixtures.cpp)

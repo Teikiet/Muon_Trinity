@@ -99,7 +99,13 @@ namespace corsika::cherenkov {
         if (!(hi - lo > 1.0e-9)) break;
       }
       double const rts = 0.5 * (lo + hi);
-      if (!(qPrime(rts) > 0.0)) return false; // ducting / degenerate
+      // q'(r_t) <= 0 means a degenerate turning point or a duct, and the regularisation
+      // assumes a simple turning point.  Below zMin() the profile is not defined, so the
+      // test is skipped there: a sub-ground turning point is a coordinate origin for a
+      // ray that never reaches it, not a physical turning point.  (Measured on the
+      // 30-40 km / near-horizontal population this is about half the beam, and it is
+      // exactly the half whose perigee is below the ground.)
+      if (rts >= ri_->zMin() && !(qPrime(rts) > 0.0)) return false; // ducting / degenerate
       rt = rts;
       return true;
     }
@@ -111,7 +117,14 @@ namespace corsika::cherenkov {
     double B(double const rt, double const p, double const v) const {
       double constexpr kV2Series_m = 1.0;
       double const v2 = v * v;
-      if (v2 < kV2Series_m) {
+      // The series needs q' and q'' AT r_t, which exist only inside the stored profile
+      // (r >= zMin()).  For a turning point below the ground it is unreachable anyway:
+      // v^2 < 1 m would mean coming within a metre of a perigee the ray never gets to,
+      // because the ground or the dish plane stops it first.  So the direct form is used
+      // there, evaluated at r_t + v^2 (which is >= zMin() wherever the ray actually is),
+      // and below zMin() the table's own clamp supplies q -- the same extension the rest
+      // of the tracers use.
+      if (v2 < kV2Series_m && (rt + v2) >= ri_->zMin()) {
         double const qp = qPrime(rt);
         double const qpp = qSecond(rt);
         return 2.0 * p * qp + (qp * qp + p * qpp) * v2;

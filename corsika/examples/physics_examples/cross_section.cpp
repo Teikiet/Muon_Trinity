@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
 
   if (int_model_name == "sibyll") {
     RNGManager<>::getInstance().registerRandomStream("sibyll");
-    auto model = std::make_shared<corsika::sibyll::InteractionModel>(
+    auto model = std::make_shared<corsika::sibyll::InteractionModel<sibyll23d, sibyll23d_nuclib>>(
         std::set<Code>{Code::Proton, Code::Oxygen, Code::Nitrogen},
         corsika::setup::C7trackedParticles);
     calculate_cross_sections(model, int_model_name);

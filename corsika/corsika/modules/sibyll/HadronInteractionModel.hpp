@@ -12,6 +12,8 @@
 #include <corsika/framework/random/RNGManager.hpp>
 #include <corsika/framework/geometry/FourVector.hpp>
 
+#include <corsika/modules/sibyll/DefaultModel.hpp>
+
 #include <set>
 #include <tuple>
 
@@ -23,9 +25,12 @@ namespace corsika::sibyll {
    * This is a TModel argument for InteractionProcess<TModel>.
    */
 
+  template <typename Sibyll = sibyll23d>
   class HadronInteractionModel {
 
   public:
+    using sibyll_type = Sibyll;
+
     HadronInteractionModel();
     /**
      * @brief construct hadron interaction model with SIBYLL

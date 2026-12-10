@@ -12,68 +12,68 @@
 #include <corsika/framework/stack/Stack.hpp>
 #include <corsika/modules/sibyll/ParticleConversion.hpp>
 
-#include <sibyll2.3d-public.hpp>
+#include <corsika/modules/sibyll/DefaultModel.hpp>
 
 namespace corsika::sibyll {
 
   typedef corsika::Vector<hepmomentum_d> MomentumVector;
 
+  template <typename Sibyll = sibyll23d>
   class SibStackData {
     static auto constexpr invGeV = 1 / 1_GeV;
 
   public:
     void dump() const {}
 
-    void clear() { ::sibyll23d::s_plist_->np = 0; }
-    unsigned int getSize() const { return ::sibyll23d::s_plist_->np; }
+    void clear() { Sibyll::s_plist_->np = 0; }
+    unsigned int getSize() const { return Sibyll::s_plist_->np; }
     unsigned int getCapacity() const { return 8000; }
 
-    void setId(const unsigned int i, const int v) { ::sibyll23d::s_plist_->llist[i] = v; }
+    void setId(const unsigned int i, const int v) { Sibyll::s_plist_->llist[i] = v; }
     void setEnergy(const unsigned int i, const HEPEnergyType v) {
-      ::sibyll23d::s_plist_->p[3][i] = v * invGeV;
+      Sibyll::s_plist_->p[3][i] = v * invGeV;
     }
     void setMass(const unsigned int i, const HEPMassType v) {
-      ::sibyll23d::s_plist_->p[4][i] = v * invGeV;
+      Sibyll::s_plist_->p[4][i] = v * invGeV;
     }
     void setMomentum(const unsigned int i, const MomentumVector& v) {
       auto tmp = v.getComponents();
-      for (int idx = 0; idx < 3; ++idx)
-        ::sibyll23d::s_plist_->p[idx][i] = tmp[idx] * invGeV;
+      for (int idx = 0; idx < 3; ++idx) Sibyll::s_plist_->p[idx][i] = tmp[idx] * invGeV;
     }
 
-    int getId(const unsigned int i) const { return ::sibyll23d::s_plist_->llist[i]; }
+    int getId(const unsigned int i) const { return Sibyll::s_plist_->llist[i]; }
     HEPEnergyType getEnergy(const int i) const {
-      return ::sibyll23d::s_plist_->p[3][i] * 1_GeV;
+      return Sibyll::s_plist_->p[3][i] * 1_GeV;
     }
     HEPEnergyType getMass(const unsigned int i) const {
-      return ::sibyll23d::s_plist_->p[4][i] * 1_GeV;
+      return Sibyll::s_plist_->p[4][i] * 1_GeV;
     }
     MomentumVector getMomentum(const unsigned int i) const {
-      QuantityVector<hepmomentum_d> components = {::sibyll23d::s_plist_->p[0][i] * 1_GeV,
-                                                  ::sibyll23d::s_plist_->p[1][i] * 1_GeV,
-                                                  ::sibyll23d::s_plist_->p[2][i] * 1_GeV};
+      QuantityVector<hepmomentum_d> components = {Sibyll::s_plist_->p[0][i] * 1_GeV,
+                                                  Sibyll::s_plist_->p[1][i] * 1_GeV,
+                                                  Sibyll::s_plist_->p[2][i] * 1_GeV};
       return MomentumVector(components);
     }
     QuantityVector<hepmomentum_d> getRawMomentum(const unsigned int i) const {
-      return QuantityVector<hepmomentum_d>{::sibyll23d::s_plist_->p[0][i] * 1_GeV,
-                                           ::sibyll23d::s_plist_->p[1][i] * 1_GeV,
-                                           ::sibyll23d::s_plist_->p[2][i] * 1_GeV};
+      return QuantityVector<hepmomentum_d>{Sibyll::s_plist_->p[0][i] * 1_GeV,
+                                           Sibyll::s_plist_->p[1][i] * 1_GeV,
+                                           Sibyll::s_plist_->p[2][i] * 1_GeV};
     }
     void copy(const unsigned int i1, const unsigned int i2) {
-      ::sibyll23d::s_plist_->llist[i2] = ::sibyll23d::s_plist_->llist[i1];
+      Sibyll::s_plist_->llist[i2] = Sibyll::s_plist_->llist[i1];
       for (unsigned int i = 0; i < 5; ++i)
-        ::sibyll23d::s_plist_->p[i][i2] = ::sibyll23d::s_plist_->p[i][i1];
+        Sibyll::s_plist_->p[i][i2] = Sibyll::s_plist_->p[i][i1];
     }
 
     void swap(const unsigned int i1, const unsigned int i2) {
-      std::swap(::sibyll23d::s_plist_->llist[i1], ::sibyll23d::s_plist_->llist[i2]);
+      std::swap(Sibyll::s_plist_->llist[i1], Sibyll::s_plist_->llist[i2]);
       for (unsigned int i = 0; i < 5; ++i)
-        std::swap(::sibyll23d::s_plist_->p[i][i1], ::sibyll23d::s_plist_->p[i][i2]);
+        std::swap(Sibyll::s_plist_->p[i][i1], Sibyll::s_plist_->p[i][i2]);
     }
 
-    void incrementSize() { ::sibyll23d::s_plist_->np++; }
+    void incrementSize() { Sibyll::s_plist_->np++; }
     void decrementSize() {
-      if (::sibyll23d::s_plist_->np > 0) { ::sibyll23d::s_plist_->np--; }
+      if (Sibyll::s_plist_->np > 0) { Sibyll::s_plist_->np--; }
     }
   };
 
@@ -127,6 +127,7 @@ namespace corsika::sibyll {
     }
   };
 
-  typedef corsika::Stack<SibStackData, ParticleInterface> SibStack;
+  template <typename Sibyll = sibyll23d>
+  using SibStack = corsika::Stack<SibStackData<Sibyll>, ParticleInterface>;
 
 } // end namespace corsika::sibyll

@@ -117,7 +117,7 @@ TEST_CASE("SibyllInterface", "modules") {
   std::set<Code> stable_particles = {Code::PiPlus, Code::PiMinus};
   SECTION("InteractionInterface - valid targets") {
 
-    corsika::sibyll::HadronInteractionModel model(stable_particles);
+    corsika::sibyll::HadronInteractionModel<sibyll23d> model(stable_particles);
     // sibyll only accepts protons or nuclei with 4<=A<=18 as targets
     CHECK_FALSE(model.isValid(Code::Proton, Code::Electron, 100_GeV));
     CHECK(model.isValid(Code::Proton, Code::Hydrogen, 100_GeV));
@@ -165,7 +165,7 @@ TEST_CASE("SibyllInterface", "modules") {
     const HEPEnergyType P0 = 60_GeV;
     MomentumVector const plab = MomentumVector(cs, {P0, 0_eV, 0_eV});
     // also print particles after sibyll was called
-    corsika::sibyll::HadronInteractionModel model(stable_particles);
+    corsika::sibyll::HadronInteractionModel<sibyll23d> model(stable_particles);
     model.setVerbose(true);
     HEPEnergyType const Elab = sqrt(static_pow<2>(P0) + static_pow<2>(Proton::mass));
     FourMomentum const projectileP4(Elab, plab);
@@ -249,9 +249,10 @@ TEST_CASE("SibyllInterface", "modules") {
 
     HEPMomentumType const P0 = 50_TeV;
     MomentumVector const plab = MomentumVector(cs, {P0, 0_eV, 0_eV});
-    corsika::sibyll::HadronInteractionModel hmodel(stable_particles);
+    corsika::sibyll::HadronInteractionModel<sibyll23d> hmodel(stable_particles);
 
-    NuclearInteractionModel nuclearModel(hmodel, nuclearcomp);
+    NuclearInteractionModel<sibyll23d_nuclib, decltype(hmodel)> nuclearModel(hmodel,
+                                                                             nuclearcomp);
 
     CHECK(nuclearModel.isValid(Code::Helium, Code::Oxygen, 100_GeV));
     CHECK_FALSE(nuclearModel.isValid(Code::PiPlus, Code::Oxygen, 100_GeV));
@@ -281,9 +282,9 @@ TEST_CASE("SibyllInterface", "modules") {
   }
 
   SECTION("CombinedInterface") {
-    corsika::sibyll::InteractionModel combinedModel{nuclearcomp, stable_particles};
-    corsika::sibyll::HadronInteractionModel const& hmodel =
-        combinedModel.getHadronInteractionModel();
+    corsika::sibyll::InteractionModel<sibyll23e, sibyll23e_nuclib> combinedModel{
+        nuclearcomp, stable_particles};
+    auto const& hmodel = combinedModel.getHadronInteractionModel();
     auto const& nuclearModel = combinedModel.getNuclearInteractionModel();
 
     FourMomentum pP{
@@ -336,7 +337,7 @@ TEST_CASE("SibyllDecayInterface", "modules") {
     auto& stack = *stackPtr;
     auto particle = stack.first();
 
-    Decay model;
+    Decay<sibyll23d> model;
     model.printDecayConfig();
     [[maybe_unused]] TimeType const time = model.getLifetime(particle);
     auto const gamma = particle.getEnergy() / particle.getMass();
@@ -355,7 +356,7 @@ TEST_CASE("SibyllDecayInterface", "modules") {
     auto& stack = *stackPtr;
     auto particle = stack.first();
 
-    Decay model;
+    Decay<sibyll23d> model;
 
     CHECK(model.getLifetime(particle) == std::numeric_limits<double>::infinity() * 1_s);
     CHECK_THROWS(model.doDecay(view));
@@ -363,7 +364,7 @@ TEST_CASE("SibyllDecayInterface", "modules") {
 
   SECTION("DecayConfiguration") {
 
-    Decay model({Code::PiPlus, Code::PiMinus});
+    Decay<sibyll23d> model({Code::PiPlus, Code::PiMinus});
     model.printDecayConfig();
     CHECK(model.isDecayHandled(Code::PiPlus));
     CHECK(model.isDecayHandled(Code::PiMinus));

@@ -410,17 +410,36 @@ namespace corsika::cherenkov {
     // Cherenkov range is mu ~ 0.002 - 0.06 (near-horizontal showers at
     // mu ~ 0.012 - 0.058), i.e. 10-300x above this cutoff.
     double mu_min_ = 2.0e-4;
-    /// WAVE 5: grazing rejection band, as a clearance from the apparent horizon [m].  The
-    /// impact error is a cliff there (66.6 m below mu 0.02) because d diverges as the ray
-    /// approaches tangency, so rays within this clearance are refused and the exact tracer
-    /// supplies the position.  Runtime-settable so the band can be swept without rebuilding,
-    /// and it does NOT enter the table contents or the cache key (it is a lookup guard).
-    /// 2400 m is the measured default. The cliff runs to mu 0.033 (1.05 m at 0.029-0.030,
-    /// 0.66 m at 0.030-0.031, 0.244 m at 0.031-0.033) and stops dead above it (0.011 m at
-    /// 0.033-0.040, 0.006 m above 0.040). The band is calibrated at 164 m of clearance per
-    /// 0.001 of mu from the measured cuts at 400 m (mu 0.0225) and 1500 m (mu 0.0292), so
-    /// 2400 m cuts at mu ~= 0.0347 and every remaining table answer is millimetre-accurate.
-    double grazingClearance_m_ = 2400.0;
+    /// Grazing rejection band, as a clearance from the apparent horizon [m].  Rays within
+    /// this clearance are refused and the exact tracer supplies the position.  Runtime-
+    /// settable so the band can be swept without rebuilding, and it does NOT enter the
+    /// table contents or the cache key (it is a lookup guard).
+    ///
+    /// The band guards the INWARD block only (photons emitted below the observer: the
+    /// 91 deg / Earth-skimming rising population); the outward block is answered down to
+    /// muMin.  2400 m was set from a PRE-FIX cliff (1.05 m at mu 0.029-0.030 down to
+    /// 0.006 m above mu 0.040) that was measured through the telescope-mode continuation
+    /// and with the dispersion-reference bug present -- that bug scaled with the arc, which
+    /// is largest at grazing, so the cliff was mostly the bug.
+    ///
+    /// Re-measured post-fix (2026-12-08) on a 91 deg configuration (upgoing muon,
+    /// `--zenith 91 --injection-height 2500`, 2878 photons, cached table) against the FULLY
+    /// EXACT route (`--disable-cherenkov-curved-table`, same seed), matching every hit by its
+    /// emission state:
+    ///
+    /// | band | table hits (inward) | derivative evals | max \|d impact\| | max \|d time\| |
+    /// |---|---|---|---|---|
+    /// | 2400 m | 814 | 2 445 702 | 0.014 cm | 0.0003 ns |
+    /// | 1000 m | 1285 | 1 979 074 | - | - |
+    /// | 400 m | 1406 | 1 795 286 | 0.014 cm | 0.0013 ns |
+    /// | 100 m | 1406 | 1 795 286 | 0.014 cm | 0.0013 ns |
+    /// | 10 m | 1406 | 1 795 286 | 0.014 cm | 0.0013 ns |
+    ///
+    /// So the band is non-binding below ~400 m for this population, the accuracy is
+    /// 0.14 mm / 1.3 ps at every setting (a 350x margin on the 5 cm requirement), and 400 m
+    /// buys the full -27 % in derivative evaluations while staying 6x more conservative than
+    /// 100 m.  That is the default.
+    double grazingClearance_m_ = 400.0;
     int buildFailCol_ = -1, buildFailReason_ = 0;
   };
 
@@ -643,11 +662,36 @@ namespace corsika::cherenkov {
           }
         } else {
           double const Lvq = vacuumL(h, mu);
+          double const Dvq = vacuumD(h, mu);
           // vacuum h-derivatives (same closed forms as the traced ray, vacuum theta)
           double const ctv = std::min(1.0, (r_obs_ * mu + Lvq) / r);
           double const stv = std::sqrt(std::max(0.0, 1.0 - ctv * ctv));
-          Lref[0] = Lvq;
-          Dref[0] = vacuumD(h, mu);
+          // The vacuum reference is f-INDEPENDENT: it is evaluated at the query's own
+          // (h, mu) -- the same (h, mu) the five dispersion columns were traced at -- and
+          // contains no n(f) at all.  So EVERY dispersion node shares the SAME reference
+          // and the stored deltas below are the plain traced differences d_k - d_0.
+          //
+          // Filling only index 0 (the pre-fix code) left Lref[1..4] = Dref[1..4] = 0, so
+          // each dispersion delta came out as (d_k - d_0) + Dref[0], shifted by the FULL
+          // vacuum reference (~15 km of arc, ~31 km of path at h = 30 km, mu = 0.867).
+          // The lookup adds sum_k w_k * delta_k with the four off-centre Lagrange weights,
+          // and those sum to (1 - L_0(t)) -- NOT zero -- so the shift survived as
+          //     d(f) += (1 - L_0(t)) * vacuumD(h, mu),   L(f) += (1 - L_0(t)) * vacuumL(h, mu),
+          // a term that vanishes at f = 1 and grows with |f - 1|.  Because vacuumD is the
+          // arc, which is proportional to the off-axis distance, it appeared as a pure
+          // anisotropic magnification of the telescope image ("the table's impact is
+          // scaled by 0.73 in the tilt coordinate", README 26.2) and was invisible to every
+          // acceptance set, all of which trace with f_phase = 1.
+          //
+          // Measured on the production A/B (1e7 GeV muon, 30 deg, 1500 m dish):
+          //   f_phase = 1.00090, h = 29744 m, mu = 0.86716  ->  predicted 39.0 m,
+          //   measured 39.007 m in the impact and 78.7 m in the geometric path
+          //   (vacuumD * (1 - L_0(0.045)) = 15446 * 0.002525 = 39.0 m,
+          //    vacuumL * (1 - L_0(0.045)) = 30900 * 0.002525 = 78.0 m).
+          for (int q = 0; q < 5; ++q) {
+            Lref[q] = Lvq;
+            Dref[q] = Dvq;
+          }
           dDv = (ctv > 0.0) ? r_obs_ * (stv / ctv) / r : 0.0;
           dLv = (ctv > 0.0) ? 1.0 / ctv : 0.0;
         }
@@ -1343,8 +1387,8 @@ namespace corsika::cherenkov {
     };
     auto putD = [&](double v) { put(&v, sizeof v); };
     auto putU = [&](std::uint64_t v) { put(&v, sizeof v); };
-    char magic[8] = {'C', 'R', 'V', 'R', 'T', 'B', '4', '\0'};
-    std::uint32_t const ver = 4u;
+    char magic[8] = {'C', 'R', 'V', 'R', 'T', 'B', '5', '\0'};
+    std::uint32_t const ver = 5u;
     put(magic, sizeof magic);
     put(&ver, sizeof ver);
     put(&key, sizeof key);
@@ -1394,9 +1438,9 @@ namespace corsika::cherenkov {
     std::uint32_t ver = 0;
     std::uint64_t fileKey = 0;
     if (!get(magic, sizeof magic)) return fail("truncated header");
-    if (std::memcmp(magic, "CRVRTB4", 7) != 0) return fail("wrong magic (older cache format?)");
+    if (std::memcmp(magic, "CRVRTB5", 7) != 0) return fail("wrong magic (older cache format?)");
     if (!get(&ver, sizeof ver)) return fail("truncated version");
-    if (ver != 4u) return fail("version mismatch");
+    if (ver != 5u) return fail("version mismatch");
     if (!get(&fileKey, sizeof fileKey)) return fail("truncated key");
     if (fileKey != key) return fail("build key mismatch (profile or parameters changed)");
 

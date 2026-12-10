@@ -359,7 +359,7 @@ namespace {
         [&](double const x_m, double const y_m, double /*z_m*/, double /*lambda_nm*/,
             double /*z_prod_m*/, double /*dx*/, double /*dy*/, double /*dz*/, double /*gx*/,
             double /*gy*/, double /*gz*/, double /*time*/, double const weight,
-            double /*n_prod*/, double /*path*/) {
+            double /*n_prod*/, double /*path*/, int /*parent_pdg*/) {
           double const r = std::hypot(x_m - shift_m, y_m);
           radiusSum += r;
           ++weightBunches;

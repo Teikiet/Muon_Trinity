@@ -12,7 +12,9 @@ struct CNUCMS {
 
   COMMON /FRAGMENTS/ PPP(3,60)
 */
-struct FRAGMENTS { double ppp[60][3]; };
+struct FRAGMENTS {
+  double ppp[60][3];
+};
 
 //        COMMON /cnucsignuc/SIGMA(6,4,56), SIGQE(6,4,56)
 struct CNUCSIGNUC {
