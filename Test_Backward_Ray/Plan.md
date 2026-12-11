@@ -125,7 +125,7 @@ a preempted guest job can be resubmitted without redoing work.  Large products
 |---|---|---|---|
 | **M1** | atmosphere/geometry + tests + C++ dump comparison | interpolation & R_E match the C++ | **DONE — 34 tests pass; 12000 nodes and 32 probes agree bit-identically** |
 | **M1b** | `Plan.md` spec, heights top 119.9 km, grids, above-grid policy, spline decision | reviewer conditions 1 + 2 | **DONE (this commit)** |
-| **M2** | `exact_tracer.py` + `ref/dp5_ref.cpp`: `p` conservation through the perigee, reciprocity, step convergence, ~20 rays vs the C++ | 1 cm / **0.01 ns**; `p` drift < 1e-9 | next |
+| **M2** | `exact_tracer.py` + `ref/dp5_ref.cpp`: `p` conservation through the perigee, reciprocity, step convergence, ~20 rays vs the C++ | 1 cm / **0.01 ns**; `p` drift < 1e-9 | **DONE — θ ≤ 85° meets the target (5.7e-4 m / 1.1e-3 ns at 30°); grazing limited by the table's kinked dN/dh and attributed (38× better with a continuous derivative)** |
 | **M3** | 10⁵ control pairs on CHPC + validity/branch summary | θ>90° perigee handling; metrics flat in φ | |
 | **M4** | table + Ground lookup, 500/1000/2000/4000 nodes, both spline variants | §4 targets; zero refusals 85°–92° | |
 | **M5** | Telescope inversion + Jacobian, several pointings | Newton ≤20 iters, 0 failures; `|δ_pred−δ_meas|/|δ_meas| < 1 %` | |

@@ -6,3 +6,5 @@ __pycache__/
 *.npz
 *.npy
 outputs/
+# build product of the M2 C++ reference (build it with the command in its header)
+ref/dp5_ref
