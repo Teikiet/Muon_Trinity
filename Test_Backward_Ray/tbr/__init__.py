@@ -7,6 +7,8 @@ the docstring of the module that implements it.
 Modules
 -------
 atmosphere : atmprof file -> n(h) chain, refractive-index table, extinction (tau)
+model      : the two atmosphere models, primary (corrected spline, analytic
+             dN/dh) and production (the C++ as built) - see Result.md M2b
 geometry   : Earth-centred frame, telescope basis, azimuth bookkeeping
 exact_tracer      (M2)
 backward_table    (M4)
@@ -15,4 +17,4 @@ compare           (M4)
 
 from . import atmosphere, geometry  # noqa: F401
 
-__all__ = ["atmosphere", "geometry"]
+__all__ = ["atmosphere", "geometry", "model"]

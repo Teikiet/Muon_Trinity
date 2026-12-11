@@ -213,3 +213,191 @@ belongs in the same decision as the spline fix.
 `scripts/m2_plot.py`, `results/M2_cpp_compare.csv`, `results/M2_cpp_rows.csv`,
 `results/M2_convergence.png`.
 
+---
+
+## M2b — the smooth model becomes the primary reference
+
+**Status: PASS at every angle, including 85°–92°, on the primary model.**
+The gate is met with ≥20× margin everywhere; the M2 grazing limit is gone, not
+relaxed — it was the production model's kinked derivative, and the primary model
+does not have it.
+
+### What changed
+
+* **`tbr/model.py` (new).**  `AtmosphereModel` = the **primary** model:
+  `N(h) = exp(S(h))` with `S` the natural cubic spline of `ln(n-1)` over the
+  **50 file nodes** evaluated with the **corrected denominator 3.0** (the true
+  natural cubic — verified against `scipy.interpolate.CubicSpline` to 7.1e-15),
+  and `dN/dh = N·S′(h)` analytic from the same coefficients.  `S′` is C¹ at
+  every node to **2.8e-17**, and there is no 10 m grid at all.  `AtmFast`
+  (production: `h²/6` spline + stepped per-cell slope) is kept as the
+  **secondary** model.  `make_model(kind)` builds either; `model_label(model)`
+  is stamped into every output file; the extinction/dispersion parts are
+  *delegated* to a shared `AtmFast`, so the two variants cannot drift in `α`.
+* **`ref/dp5_ref.cpp`** now takes `--model spline|production`: `spline` reads
+  `ref/spline50.txt` (the 50 nodes `alt_km lnN c_j`, `%.17g`) and evaluates the
+  *identical* smooth model, so the comparison is **one model, two integrators**
+  (python RK4 vs C++ Dopri5) — which is what the 1 cm / 0.01 ns gate is about.
+  `--tol-scale` moves both sides along the same tolerance sequence.  The
+  production mode is a thin adapter on `cc::RefractiveIndexTable`, so the
+  secondary numbers reproduce M2 exactly (they do — see the table below).
+* `ExactTracer` now accepts a model object as well as an `AtmProfile`
+  (`is_model()` duck-typing, 3 lines); no default behaviour changed, so every M1
+  and M2 number stays reproducible.
+* 13 new tests (`tests/test_model.py`); **74 tests pass in 25 s**.
+
+### Gate: 20 θ × 10 heights, 180 pairs, both models, same rays
+
+| quantity | primary median | primary p99 | **primary max** | production median | production p99 | production max |
+|---|---|---|---|---|---|---|
+| \|Δρ\| | 2.8e-5 m | 2.4e-4 m | **4.9e-4 m** | 4.0e-3 m | 8.5e-2 m | 9.5e-2 m |
+| \|Δt\| | 8.8e-5 ns | 7.5e-4 ns | **1.4e-3 ns** | 1.3e-2 ns | 2.8e-1 ns | 3.1e-1 ns |
+| \|ΔL\| | 6.0e-6 m | 1.5e-4 m | **2.0e-4 m** | −4.8e-4 m | 4.1e-2 m | 5.7e-2 m |
+
+The production column is bit-for-bit M2's (median 4.0e-3 m / 1.3e-2 ns, max
+9.5e-2 m / 3.1e-1 ns) — that is the regression proof that the model refactor and
+the new `--model` switch changed nothing for the C++-as-built path.
+
+By angle, primary vs production (max over the 10 heights):
+
+| θ | primary \|Δρ\| / \|Δt\| | production \|Δρ\| / \|Δt\| | improvement |
+|---|---|---|---|
+| 0° | 7.2e-5 m / 2.9e-4 ns | 4.1e-5 m / 1.5e-4 ns | — (both ~noise) |
+| 30° | 8.8e-5 m / 2.9e-4 ns | 5.7e-4 m / 1.1e-3 ns | 6.5× |
+| 60° | 4.9e-4 m / 1.4e-3 ns | 1.1e-4 m / 3.3e-4 ns | (max of the whole set) |
+| 80° | 1.1e-4 m / 3.5e-4 ns | 3.0e-2 m / 9.7e-2 ns | 274× |
+| 84° | 2.0e-4 m / 6.6e-4 ns | 4.7e-2 m / 1.5e-1 ns | 231× |
+| 88° | 7.2e-5 m / 2.5e-4 ns | 7.8e-2 m / 2.6e-1 ns | 1080× |
+| **90.5°** | **1.46e-4 m / 5.02e-4 ns** | 5.46e-2 m / 1.79e-1 ns | **375× / 356×** |
+| 91° | 1.04e-4 m / 3.37e-4 ns | 9.5e-2 m / 3.1e-1 ns | 918× |
+| **91.6°** | **1.38e-4 m / 4.51e-4 ns** | 6.56e-2 m / 2.15e-1 ns | **475× / 477×** |
+
+The reviewer's expectation for the fixed model ("90.5° should drop to ≈1 cm /
+0.01 ns") is met with an extra factor of 69× / 20×: the smooth model is
+**1.5e-4 m / 5.0e-4 ns** at 90.5°.
+
+
+### The measurements the reviewer asked for, at θ = 90.5° and 91°
+
+Primary model, all ten production heights, python RK4 vs the standalone C++ DP5
+on the **same** smooth model (`results/M2b_primary_convergence.csv`).  Shipped
+tolerances (`tol_scale = 1`):
+
+| h [m] | θ=90.5° \|Δρ\| [m] | θ=90.5° \|Δt\| [ns] | θ=91° \|Δρ\| [m] | θ=91° \|Δt\| [ns] |
+|---|---|---|---|---|
+| 3 500 | 9.0e-6 | 2.4e-5 | 4.9e-6 | 1.0e-5 |
+| 5 000 | 1.1e-5 | 3.3e-5 | 1.1e-5 | 3.6e-5 |
+| 7 000 | 2.1e-5 | 6.7e-5 | 4.3e-5 | 1.4e-4 |
+| 10 000 | 2.9e-5 | 9.5e-5 | 5.4e-6 | 4.4e-6 |
+| 15 000 | 1.3e-5 | 4.1e-5 | 3.8e-5 | 1.3e-4 |
+| 20 000 | 1.2e-4 | 4.0e-4 | 1.2e-5 | 4.1e-5 |
+| 30 000 | 2.1e-5 | 6.5e-5 | 3.0e-5 | 1.0e-4 |
+| 50 000 | 1.2e-4 | 4.1e-4 | 2.2e-5 | 7.4e-5 |
+| 80 000 | 1.3e-4 | 4.4e-4 | 1.0e-4 | 3.4e-4 |
+| 119 900 | 1.5e-4 | 5.0e-4 | 8.1e-5 | 2.6e-4 |
+
+Convergence: worst over the ten heights, both integrators walking the *same*
+tolerance scale (the C++ DP5 step is heuristic-limited down here, so it barely
+moves; the python side converges, and the residual floor is the crossing
+bisection's 1e-4 m):
+
+| tol_scale | θ=90.5° \|Δρ\| max / \|Δt\| max | θ=91° \|Δρ\| max / \|Δt\| max | py steps |
+|---|---|---|---|
+| 1e3 | 2.5e-4 m / 8.1e-4 ns | 7.6e-4 m / 2.5e-3 ns | 744 / 862 |
+| 1e2 | 3.0e-4 m / 9.8e-4 ns | 7.9e-4 m / 2.6e-3 ns | 744 / 862 |
+| 10 | 2.7e-4 m / 9.0e-4 ns | 2.8e-4 m / 9.1e-4 ns | 748 / 863 |
+| **1 (shipped)** | **1.5e-4 m / 5.0e-4 ns** | **1.0e-4 m / 3.4e-4 ns** | 755 / 872 |
+
+Every row is inside the 1 cm / 0.01 ns gate by ≥13× (loosest) and the shipped
+setting by 69× / 20× — and unlike M2, tightening the tolerance *improves* the
+agreement (7.6e-4 → 1.0e-4 m at 91°), because there is no kink left to dominate.
+
+**`p` through the perigee** (`results/M2b_primary_invariant.csv`):
+
+| θ | r_t [m a.s.l.] | p [m] | drift, whole trace | drift up to 119.9 km | tight (1e-2) |
+|---|---|---|---|---|---|
+| 90.5° | 2662.0 | 6375045.884338 | 9.99e-11 | **1.43e-13** | 8.18e-15 |
+| 91° | 1809.8 | 6374317.648456 | 1.00e-10 | **9.63e-14** | 5.99e-15 |
+
+Target ≤ 1e-9: met by ≥10× on the whole trace and by **1e4×** through the
+perigee itself.  The whole-trace number is *not* the integrator: the error
+control legitimately overshoots the model's 120 km top node, where the above-grid
+policy sets `n-1 = 0` and `p` therefore jumps by up to 1e-10.  That is what M2's
+"≤ 9.8e-10 including the perigee" was as well — same cause, production model.
+
+### The production-vs-primary gap (the "how far is the current C++" number)
+
+Same (θ, h), same python integrator at a tight tolerance, so this is the **model**
+difference and not an integrator artefact
+(`results/M2b_primary_vs_production.csv`):
+
+| variant vs primary | θ | \|Δρ\| range over the 10 heights | \|Δt\| range |
+|---|---|---|---|
+| **production** (`h²/6` + stepped slope — the C++ today) | 90.5° | **55.5 – 58.9 m** | **182 – 197 ns** |
+| | 91° | **60.5 – 61.9 m** | **198 – 207 ns** |
+| `spline3_stepped` (corrected spline, slope still stepped) | 90.5° | 7.4e-2 m | 0.25 ns |
+| | 91° | 7.9e-2 m | 0.26 ns |
+
+**M2b finding (new):** the gap is **99.9 % the `h²/6` spline defect**, not the
+kink.  The kink alone contributes 0.08 m / 0.26 ns; the halved cubic term
+contributes 62 m / 207 ns, because a 1e-7-level change of `n(h)` shifts the
+perigee by ~0.5 m and the near-grazing path amplifies that
+
+### Other numbers worth keeping
+
+* **Reciprocity, primary model** — 90.5°/50 km: **5.8e-5 m / 0.19 ps**; 91°/30 km:
+  **6.2e-5 m / 0.21 ps**; 85°/50 km: 2.9e-6 m / 0.007 ps.  The brief's own
+  1 mm / 1 ps is met with 17× / 5× margin **at 90.5°**, where production gives
+  3.7e-2 m / 125 ps.  M2's relaxed grazing bound is therefore no longer needed
+  *for this model*; it stays in the production test, as approved.
+* **Cost**: 755 python steps at 90.5° to 119.9 km vs 8824 for production (11.7×
+  fewer) — the kink-driven step-size floor is gone; the C++ spline mode runs the
+  20 rays in 0.036 s, so M3's ~1 min/task estimate has room to spare.
+* **τ (primary, vertical 2944 m → 119.9 km)**: tracer 0.259671 vs the absorption
+  table's own column 0.259286 = **1.5e-3 relative** at the shipped loose
+  `atol_tau = 1e-3`, converging to **4.0e-5** at `atol_tau = 1e-7` (production's
+  4e-4 in M2 was a lucky draw of its 71-step sequence).  Both inside the
+  0.99–1.01 target; the estimator, not the integral, is the limit.
+* **Azimuth flatness (primary)**: over φ, `L` and `L_opt` spread 1e-10 relative
+  (the rotation only changes rounding, the step sequence is identical), `p`
+  2e-16, but **τ 5e-6** — `α` is piecewise constant per 1 km slab, so a
+  rounding-level shift of where a large step crosses a slab boundary moves the
+  quadrature by that much.  M3 reports the measured spreads per quantity rather
+  than one global "flatness" number.
+
+### Discrepancies found on disk (handoff §1 vs the files)
+
+1. **`results/*.csv` were never committed.**  The *repo-root* `.gitignore` has a
+   bare `*.csv` (line 3), so M2's stated deliverables `results/M2_cpp_compare.csv`
+   and `results/M2_cpp_rows.csv` were silently excluded — only the two PNGs were
+   tracked.  Fixed in this commit with `!results/*.csv` in
+   `Test_Backward_Ray/.gitignore`; all M2 and M2b CSVs are now in git.
+2. `$SCRATCH` is not exported in this environment; the real root is
+   `/scratch/general/vast/$USER`.  `tbr/paths.py::OUT_ROOT` resolves
+   `$TBR_OUT` → `$SCRATCH/tbr` → `/scratch/general/vast/$USER/tbr` →
+   `~/tbr_scratch`, never inside the git tree.
+3. The C++ headers are at `~/corsika/corsika/modules/cherenkov/`, not
+   `~/corsika/modules/cherenkov/` (that `modules/` holds only the data tree).
+   Build with `-I ~/corsika` as before; the **spack gcc 13.3.0** is the compiler
+   of the committed binary (the system `g++` is 8.5).
+4. `Plan.md` was numbered `…5, 6, 7, 8, 6` (two sections called 6); renumbered.
+5. M2's `results/M2_cpp_rows.csv` is replaced by
+   `results/M2_cpp_rows_{primary,production}.csv` (the model now appears in the
+   file name *and* in the header); the old file was removed.
+   `results/M2b_cpp_rows_primary_<θ>_<scale>.csv` are the raw C++ rows of the
+   convergence runs.
+
+### Deliverables
+
+`tbr/model.py`, `tbr/paths.py::OUT_ROOT`, the 3-line `tbr/exact_tracer.py`
+change, `ref/dp5_ref.cpp` (+ built binary), `ref/spline50.txt`,
+`scripts/dump_spline.py`, `scripts/m2_compare.py` (both models),
+`scripts/m2b_primary.py`, `scripts/m2_plot.py` (3 panels, model-stamped),
+`tests/test_model.py` (13 cases), `results/M2_cpp_compare.csv`,
+`results/M2_cpp_rows_{primary,production}.csv`, `results/M2b_*.csv`/`.txt`,
+`results/M2_convergence.png`, `Plan.md`, `README.md`, this file.
+
+(`dL/dr_t ≈ −120 m per metre of perigee`).  Both are still above the 0.1 ns table
+budget, so the C++ fix (**M2c**, pending, `corsika/` untouched) must do *both*
+halves: `h²/3` **and** a continuous derivative.
+

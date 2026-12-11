@@ -9,10 +9,15 @@ Python 3 + numpy/scipy/numba.  Nothing is compiled.
 
 ```
 tbr/atmosphere.py   atmprof -> n(h) chain, refractive-index table, extinction
+tbr/model.py        the two atmosphere models: primary (corrected spline +
+                    analytic dN/dh) and production (the C++ as built)
 tbr/geometry.py     Earth frame, telescope basis, azimuth bookkeeping
-tbr/paths.py        the pinned input files (env-overridable)
+tbr/exact_tracer.py the RK4 control tracer (takes either model)
+tbr/paths.py        the pinned input files (env-overridable) + OUT_ROOT
 tests/              pytest; the C++ gate is tests/test_atmosphere_vs_cpp.py
-scripts/            dump_cpp_table.sh, plot_atmosphere.py
+scripts/            dump_cpp_table.sh, dump_spline.py, plot_atmosphere.py,
+                    m2_compare.py, m2b_primary.py, m2_plot.py
+ref/                dp5_ref.cpp (standalone C++ DP5 reference) + spline50.txt
 results/            committed summaries and plots
 ```
 
@@ -20,13 +25,29 @@ results/            committed summaries and plots
 
 ```bash
 python3 -m pip install --user -r env/requirements.txt
-python3 -m pytest tests -q                      # ~1 s, all green
+python3 -m pytest tests -q                      # ~25 s, all green
 scripts/dump_cpp_table.sh                       # ~16 s, writes /tmp/tbr/ri_dump.txt
 python3 -m pytest tests/test_atmosphere_vs_cpp.py -q   # the M1 gate
 python3 scripts/plot_atmosphere.py               # results/M1_atmosphere.png
+python3 scripts/dump_spline.py                   # ref/spline50.txt (primary model)
+g++ -O3 -std=c++17 -I ~/corsika -o ref/dp5_ref ref/dp5_ref.cpp
+python3 scripts/m2_compare.py                    # both models, 20 rays x 10 heights
+python3 scripts/m2b_primary.py                   # the M2b grazing measurements
+python3 scripts/m2_plot.py                       # results/M2_convergence.png
 ```
 
-Environment overrides: `TBR_ATM`, `TBR_ABS`, `TBR_DUMP`, `TBR_BIN`.
+Environment overrides: `TBR_ATM`, `TBR_ABS`, `TBR_DUMP`, `TBR_BIN`, `TBR_OUT`.
+
+## Model variants (M2b)
+
+| variant | definition | role |
+|---|---|---|
+| **primary** | `N = exp(S)`, `S` the natural cubic spline of `ln(n-1)` over the 50 file nodes with the **corrected** denominator 3, `dN/dh = N·S′(h)` analytic.  C¹, no 10 m grid. | the reference the table must match to 0.1 ns |
+| **production** | the same coefficients with the NR `h²/6` factor on the 0.01 km grid, then a linear-in-`ln` lookup with a slope constant per 10 m cell | the C++ **as built**; measurement only |
+
+`tbr.model.make_model(kind)` builds either, `model_label()` is stamped into every
+output file.  `ref/dp5_ref.cpp --model spline|production` integrates the same
+function as the python side, so a comparison is *one model, two integrators*.
 
 ## Pinned inputs (what this bench was validated against)
 

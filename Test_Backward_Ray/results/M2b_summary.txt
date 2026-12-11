@@ -1,0 +1,19 @@
+Test_Backward_Ray M2b - primary model at the grazing angles
+model          : primary [spline denom=3.0, analytic dN/dh, 50 file nodes]
+angles         : [90.5, 91.0] deg x 10 heights (3500..119900 m)
+
+GATE, python(shipped) vs C++ DP5 on the same smooth model:
+  |drho| max 1.456e-04 m  (target < 1e-2 m)
+  |dt|   max 5.023e-04 ns (target < 1e-2 ns)
+  -> PASS with 69x / 20x margin
+
+Same comparison at the loosest tolerance (tol_scale 1e3):
+  |drho| max 7.649e-04 m, |dt| max 2.498e-03 ns
+
+p conservation through the perigee (relative drift, target < 1e-9):
+  theta=90.5: r_t = 2662.0 m a.s.l., p = 6375045.884338 m, drift 9.985e-11 (perigee only 1.430e-13, 8.181e-15 tight), steps 755
+  theta=91.0: r_t = 1809.8 m a.s.l., p = 6374317.648456 m, drift 1.000e-10 (perigee only 9.628e-14, 5.990e-15 tight), steps 872
+
+Production vs primary at the same points (the MODEL gap):
+  [production] max 6.190e+01 m, max 2.065e+02 ns (h = 3500 .. 119900 m)
+  [spline3_stepped] max 7.865e-02 m, max 2.615e-01 ns (h = 3500 .. 119900 m)

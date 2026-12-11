@@ -29,6 +29,16 @@ Above-grid policy (Plan.md): above the 0.01 km grid top use `n-1 = 0`,
 `dN/dh = 0`, `α = 0`.  Size of the choice: ≤ 1e-8 m of optical path ≈ 30 fs;
 the top production height (119.9 km) stays below the grid top anyway.
 
+The atmosphere model
+--------------------
+`atm` is an `AtmProfile` - wrapped here in `AtmFast`, i.e. the **production**
+variant, the C++ as built - or **any object with the same surface**
+(`N_and_dNdh`, `n_of`, `dndh_of`, `alpha`, `f_phase`, `top`), such as
+`tbr.model.AtmosphereModel`, the **primary** smooth model (corrected spline +
+analytic `dN/dh`).  The tracer itself is model-agnostic; which model it was given
+is reported by `tbr.model.model_label(tracer.atm)` and is stamped into every
+output file of M3.
+
 Adaptive stepping: RK4 with **step doubling** (one full vs two half steps,
 11 RHS evaluations per accepted step); the local error estimate is
 `|y_half2 − y_full| / 15` and the accepted state is the Richardson-extrapolated
@@ -51,7 +61,16 @@ from .atmosphere import EARTH_RADIUS_M, dispersion_factors
 C_LIGHT = 299_792_458.0  # m/s, exact
 GROUND_ASL_M = 0.0  # ground altitude used by every part of the bench
 
-__all__ = ["AtmFast", "Crossing", "RayResult", "ExactTracer", "C_LIGHT"]
+__all__ = ["AtmFast", "Crossing", "RayResult", "ExactTracer", "C_LIGHT", "is_model"]
+
+#: What a model must expose for `ExactTracer` to use it directly (see
+#: `tbr/model.py` for the two implementations).
+MODEL_ATTRS = ("N_and_dNdh", "n_of", "dndh_of", "alpha", "f_phase", "top")
+
+
+def is_model(obj):
+    """True if `obj` already is an atmosphere model rather than an `AtmProfile`."""
+    return all(hasattr(obj, name) for name in MODEL_ATTRS)
 
 
 class AtmFast:
@@ -238,7 +257,7 @@ class ExactTracer:
     def __init__(self, atm, extinction=None, wavelength_nm=400.0, dispersion=False,
                  atol_pos=1e-4, atol_dir=1e-13, atol_tau=1e-3, rtol=1e-11,
                  h_max=20000.0, h_min=1e-3, safety=0.9, scale_frac=0.25):
-        self.atm = (atm if isinstance(atm, AtmFast)
+        self.atm = (atm if is_model(atm)
                     else AtmFast(atm, extinction, wavelength_nm, dispersion))
         # atol_tau is deliberately loose (1e-3 in tau, i.e. ~0.4 % of a 0.26
         # optical depth): alpha is PIECEWISE CONSTANT per 1 km slab, so the RK4

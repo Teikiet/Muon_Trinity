@@ -1,0 +1,6 @@
+# p = n r sin(psi) through the perigee; primary model: primary [spline denom=3.0, analytic dN/dh, 50 file nodes]
+# p_drift_perigee: worst relative drift along the ray up to the
+# 119.9 km production height (the perigee itself, no overshoot)
+theta_deg,p_m,p_drift,p_drift_abs,r_t_asl_m,p_drift_perigee,p_drift_perigee_tight,steps,status
+90.500,6375045.884338020,9.985182e-11,6.365599e-04,2662.027,1.430209e-13,8.180971e-15,755,ok
+91.000,6374317.648455660,1.000044e-10,6.374596e-04,1809.809,9.628349e-14,5.990324e-15,872,ok

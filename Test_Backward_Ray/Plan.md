@@ -47,14 +47,33 @@ finding 3).  Decision:
   i.e. 3e-4 of the 0.1 ns table budget.  It is therefore immaterial, and is
   recorded rather than argued about.
 
-**Spline variant (reviewer item 3).**  The bench's default reference is the C++
-**as built** (`spline_denominator = 6.0`, the halved cubic term), so M2's 20-ray
-comparison against that binary is a true identity test.  From **M4** on, every
-comparison is run twice, with 6.0 and with 3.0 (the correct evaluation of the
-same coefficients), and the table must meet its targets with both.  The C++ fix
-itself is a separate commit after M2 (one line; it shifts production timings by
-1 ps vertically and 10–30 ps for grazing rays), noted in the changelog;
-campaigns are re-run only if an analysis is sensitive at that level.
+**Two model variants, and which one is the reference (reviewer item 3, M2b).**
+The smooth model is now the **primary reference**:
+
+* **primary** — `N(h) = exp(S(h))`, `S` the natural cubic spline of `ln(n-1)` over
+  the **50 file nodes** evaluated with the **corrected denominator 3.0** (a true
+  natural cubic), and `dN/dh = N · S′(h)` with `S′` analytic from the same
+  coefficients.  C¹ in `N`, **no 10 m grid at all**, domain exactly 0–120 km
+  (`tbr/model.py::AtmosphereModel`).  This is what the table must match to 0.1 ns.
+* **secondary (production)** — the C++ **as built**: the same coefficients
+  evaluated with the NR `h²/6` factor on the 0.01 km grid, then a linear-in-`ln`
+  lookup whose slope is constant inside each 10 m cell (`AtmFast`).  Run only to
+  measure how far the current C++ is from the primary reference.
+
+Every output file and every summary records the variant
+(`tbr.model.model_label`).  The M1 gate keeps comparing the **production**
+variant (its dump is the C++'s own table) — do not "fix" it; the two models
+differ between nodes by up to 0.036 in `ln N` *on purpose*.
+
+The C++ fix itself (`h²/3` + a continuous derivative) is a **separate pending
+commit, M2c** — see the milestone table; `corsika/` is not touched by this bench,
+and not before M3 is done.
+
+**Reviewer-approved deviation: integrate along the path `s`, not the radius `r`.**
+The tracer's independent variable is the geometric path `s`, where the perigee is
+smooth and needs **no** regularisation; the `v = √(r−r_t)` substitution required
+by the `r`-parameterised quadrature is kept for the **table** (M4), where `r` is
+the natural variable.  Approved at the M2 review.
 
 ## 3. Test geometry (the control set)
 
@@ -83,7 +102,7 @@ dense there, and M3's deliverable is the valid / ground-blocked count against θ
 |---|---|---|---|
 | position | \|Δρ\| of the landing point on the observation sphere (Ground) or at the dish (Telescope) | < 1 cm (θ ≤ 85°), < 10 cm (85°–92°) | M4 |
 | direction | angle between `u_req` and the control direction | < 1 µrad | M5 |
-| **time (table)** | Δt = t_table − t_exact | **< 0.1 ns (θ ≤ 85°), < 0.5 ns (85°–92°)** | M4 |
+| **time (table)** | Δt = t_table − t_exact, measured against the **primary** reference | **< 0.1 ns for every θ ∈ [0°, 92°]**; 85°–92° reported **separately**, with the *same* limit — no relaxed bound | M4 |
 | **time (tracer)** | Δt vs the C++ reference | **< 0.01 ns** (stricter by design; this is the identity test, not the table) | **M2** |
 | absorption | τ_table/τ_exact, and the same on `e^−τ` | **0.99–1.01** | M4 |
 | refusals | fraction of valid control rays the table rejects | 0 | M4 |
@@ -113,23 +132,26 @@ a preempted guest job can be resubmitted without redoing work.  Large products
 |---|---|---|
 | `tbr/atmosphere.py` | `AtmProfile`, `RefractiveIndexTable`, `Extinction`, `dispersion_factors` | **M1 done** |
 | `tbr/geometry.py` | Earth frame, telescope basis, central azimuth | **M1 done** |
-| `tbr/exact_tracer.py` | RK4 in Cartesian `(x, û)` on `d/ds(n û) = ∇n` with `L`, `L_opt`, `τ` carried in the stages; step doubling for the error estimate; crossing located by re-landing on the target radius | M2 |
+| `tbr/model.py` | `AtmosphereModel` (**primary**: corrected spline + analytic `dN/dh`), `make_model(kind)`, `model_label`, `spline_coefficients`, `spline_S_and_dS` | **M2b done** |
+| `tbr/exact_tracer.py` | RK4 in Cartesian `(x, û)` on `d/ds(n û) = ∇n` with `L`, `L_opt`, `τ` carried in the stages; step doubling for the error estimate; crossing located by re-landing on the target radius; takes an `AtmProfile` (= production) **or any model object** | **M2 done** |
 | `tbr/backward_table.py` | builder + Ground lookup + Telescope inversion (Newton on `φ(θ_obs; r_e) = φ_E`) | M4/M5 |
 | `tbr/compare.py` | the metric table of §4 | M4 |
 | `scripts/*`, `slurm/*` | control generation, table build, comparison, merge, plots | M3+ |
-| `ref/dp5_ref.cpp` | ~60-line standalone C++ reference: includes the C++'s own `Dopri5.hpp` + `RefractiveIndexTable.hpp` (both header-only, no framework dependencies) and integrates the same equations; **no CORSIKA build, no link** | M2 |
+| `ref/dp5_ref.cpp` | standalone C++ reference: includes the C++'s own `Dopri5.hpp` + `RefractiveIndexTable.hpp` (header-only, no framework dependencies); `--model spline` (primary, reads `ref/spline50.txt`) or `--model production` (the C++ as built, reads the CHER_DUMP_TABLE dump); **no CORSIKA build, no link** | **M2b done** |
 
 ## 7. Milestones
 
 | tag | deliverable | gate | status |
 |---|---|---|---|
 | **M1** | atmosphere/geometry + tests + C++ dump comparison | interpolation & R_E match the C++ | **DONE — 34 tests pass; 12000 nodes and 32 probes agree bit-identically** |
-| **M1b** | `Plan.md` spec, heights top 119.9 km, grids, above-grid policy, spline decision | reviewer conditions 1 + 2 | **DONE (this commit)** |
-| **M2** | `exact_tracer.py` + `ref/dp5_ref.cpp`: `p` conservation through the perigee, reciprocity, step convergence, ~20 rays vs the C++ | 1 cm / **0.01 ns**; `p` drift < 1e-9 | **DONE — θ ≤ 85° meets the target (5.7e-4 m / 1.1e-3 ns at 30°); grazing limited by the table's kinked dN/dh and attributed (38× better with a continuous derivative)** |
+| **M1b** | `Plan.md` spec, heights top 119.9 km, grids, above-grid policy, spline decision | reviewer conditions 1 + 2 | **DONE** |
+| **M2** | `exact_tracer.py` + `ref/dp5_ref.cpp`: `p` conservation through the perigee, reciprocity, step convergence, ~20 rays vs the C++ | 1 cm / **0.01 ns**; `p` drift < 1e-9 | **DONE for θ ≤ 85° (5.7e-4 m / 1.1e-3 ns at 30°). The grazing residual was the table's kinked dN/dh, attributed; the same 20 rays now meet the gate at *every* θ on the smooth model (M2b).** |
+| **M2b** | `tbr/model.py` primary/secondary switch, the C++ reference on the same smooth model (`--model spline`, reads `ref/spline50.txt`), 90.5°/91° convergence, perigee `p`, production-vs-primary gap. | 1 cm / 0.01 ns on the **primary** model; `p` < 1e-9 | **DONE — 20 rays × 10 heights: max 4.9e-4 m / 1.4e-3 ns (grazing 90.5°: 375× / 356× better than the production model); p through the perigee 1.4e-13; the production C++ is 62 m / 207 ns away from the primary model at grazing angles, 99.9 % of it the `h²/6` spline** |
+| **M2c** | **PENDING — separate task, do NOT start before M3:** fix the C++ (`corsika/`) — spline `h²/3` + a continuous (non-stepped) derivative, one commit, then re-run the 20-ray comparison; expected ≈1 cm / 0.01 ns at 90.5° | the M2b comparison, re-run against the fixed C++ | pending |
 | **M3** | 10⁵ control pairs on CHPC + validity/branch summary | θ>90° perigee handling; metrics flat in φ | |
-| **M4** | table + Ground lookup, 500/1000/2000/4000 nodes, both spline variants | §4 targets; zero refusals 85°–92° | |
+| **M4** | table + Ground lookup, 500/1000/2000/4000 nodes, against **both** control sets | §4 targets; zero refusals 85°–92° | |
 | **M5** | Telescope inversion + Jacobian, several pointings | Newton ≤20 iters, 0 failures; `|δ_pred−δ_meas|/|δ_meas| < 1 %` | |
-| **M6** | node convergence, timings, `results/REPORT.md` | production grid chosen; C++ port yes/no | |
+| **M6** | node convergence, timings, `results/REPORT.md` | production grid chosen; C++ port yes/no (the C++ fix of M2c is presumed in) | |
 
 ## 8. Risks and mitigations
 
@@ -140,16 +162,26 @@ a preempted guest job can be resubmitted without redoing work.  Large products
    count the clamp; never let round-off become a NaN.
 3. **Auxiliaries**: `L_opt` and `τ` must be integrated *inside* the RK4 stages;
    a post-hoc `Σ n Δs` will not reach 0.1 ns at grazing incidence.
-4. **Speed**: grazing rays dominate; Numba first, and report µs/trace at M2 so
-   the C++ decision is data-driven.
+4. **Speed**: grazing rays dominate; the smooth model removed the kink-driven
+   step-size floor (8824 → 755 steps at 90.5°), so pure Python stays affordable
+   for the control set; the C++ port decision is deferred to M6 as planned.
 5. **Preemption** (guest partition): every task exits early if its output
    exists, so resubmission is safe.
 6. **The C++ spline defect** (Result.md M1, finding 1): the bench reproduces it
-   by default so comparisons are apples-to-apples; the correct evaluation is
-   one keyword away.  A reviewer decision is pending on whether the C++ should
-   be fixed.
+   as the *secondary* variant; the primary model is the corrected one.  The
+   reviewer decision taken at M2b is: fix the C++ in one commit (M2c), run in
+   parallel with M3, and re-run the 20-ray comparison afterwards.
+7. **`α` is piecewise constant per 1 km slab** → the `τ` azimuth spread is ~5e-6
+   relative (M2b), 200× inside its target; M3 reports the measured spreads per
+   quantity instead of one global "flatness" number.
 
-## 6. Note for the GitHub-side agent
+## 9. Note for the GitHub-side agent
+
+`~/corsika` is rsync'd to `~/Muon_Trinity/corsika/` (excluding `.git`, `build*/`,
+`graphify-out/`, `modules/data/`, the two QGSJet tab trees) before a push, so
+the test-bench sources and the C++ copy travel together.  Headline numbers for
+each milestone are in `Result.md` and in the tag's commit message.
+
 
 `~/corsika` is rsync'd to `~/Muon_Trinity/corsika/` (excluding `.git`, `build*/`,
 `graphify-out/`, `modules/data/`, the two QGSJet tab trees) before a push, so

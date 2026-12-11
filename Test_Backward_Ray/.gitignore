@@ -8,3 +8,8 @@ __pycache__/
 outputs/
 # build product of the M2 C++ reference (build it with the command in its header)
 ref/dp5_ref
+# The repo-root .gitignore drops every *.csv, which silently lost M2's
+# results/M2_cpp_compare.csv (Result.md M2b, "discrepancies").  Re-include the
+# result tables explicitly: the reviewer must be able to read the numbers.
+!results/*.csv
+!results/*.txt
