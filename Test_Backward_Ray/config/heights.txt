@@ -1,0 +1,13 @@
+# Production heights for the control set [m above sea level].
+# Log-spaced from just above the observation level (2944 m) to the top of the
+# atmosphere file (120 km).  10 values, as specified in the plan.
+3500
+5000
+7000
+10000
+15000
+20000
+30000
+50000
+80000
+120000

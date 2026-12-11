@@ -1,0 +1,11 @@
+# Test_Backward_Ray environment (CHPC login/compute nodes, python 3.13 anaconda)
+#   python3 -m pip install --user -r env/requirements.txt
+numpy>=2.0
+scipy>=1.11
+numba>=0.60
+matplotlib>=3.8
+# optional (Parquet output / tabular summaries); the pipeline falls back to .npz+CSV
+pandas>=2.0
+pyarrow>=15.0
+# tests
+pytest>=8.0
