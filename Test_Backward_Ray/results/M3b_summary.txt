@@ -1,0 +1,18 @@
+Test_Backward_Ray M3b - the production-vs-primary gap at FIXED endpoints
+
+CORRECTION of the M2b claim: the raw same-theta difference is dominated by geometry, not by time.
+  |drho| (same theta, same h):     54.10 .. 61.90 m   <- a real near-grazing GEOMETRY sensitivity
+  raw dt at the same (theta, h):   -206.5 .. -180.2 ns   <- 99.97 % of it is n*(u.dx)/c
+  dt at FIXED endpoints, Fermat:   -37.54 .. -12.61 ps
+  dt at FIXED endpoints, INT dn ds: -37.46 .. -12.60 ps
+  the two methods agree to 0.175 ps (worst, production)
+  direction offset, production:    |dtheta_arrival| 4.85 .. 7.56 urad (invariant dp -0.792 .. -0.321 m)
+  shoot cross-check:               launch -3.17 .. -0.34 urad, residual miss 4.55e-01 m
+
+Decomposition at fixed endpoints (spline3_stepped = corrected spline, slope still stepped):
+  dt_fermat_ps production          -37.54 .. -12.61
+  dt_fermat_ps spline3_stepped     -0.01 .. -0.00
+  |drho| production                54.098 .. 61.901 m
+  |drho| spline3_stepped           0.069 .. 0.081 m
+
+angles: [90.5, 91.0] deg; heights: 3500 5000 7000 10000 15000 20000 30000 50000 80000 119900 m

@@ -331,17 +331,35 @@ Same (θ, h), same python integrator at a tight tolerance, so this is the **mode
 difference and not an integrator artefact
 (`results/M2b_primary_vs_production.csv`):
 
-| variant vs primary | θ | \|Δρ\| range over the 10 heights | \|Δt\| range |
+| variant vs primary | θ | \|Δρ\| range over the 10 heights | Δt at the **same (θ,h)** |
 |---|---|---|---|
-| **production** (`h²/6` + stepped slope — the C++ today) | 90.5° | **55.5 – 58.9 m** | **182 – 197 ns** |
-| | 91° | **60.5 – 61.9 m** | **198 – 207 ns** |
+| **production** (`h²/6` + stepped slope — the C++ today) | 90.5° | **55.5 – 58.9 m** | 182 – 197 ns |
+| | 91° | **60.5 – 61.9 m** | 198 – 207 ns |
 | `spline3_stepped` (corrected spline, slope still stepped) | 90.5° | 7.4e-2 m | 0.25 ns |
 | | 91° | 7.9e-2 m | 0.26 ns |
 
-**M2b finding (new):** the gap is **99.9 % the `h²/6` spline defect**, not the
-kink.  The kink alone contributes 0.08 m / 0.26 ns; the halved cubic term
-contributes 62 m / 207 ns, because a 1e-7-level change of `n(h)` shifts the
-perigee by ~0.5 m and the near-grazing path amplifies that
+**CORRECTED at M3b — the 182–207 ns is geometry, not a timing error.**  The two
+models were traced from the **same zenith angle**, so their rays cross a given
+height at points ~60 m apart, and 60 m / c is ~200 ns: **99.97 %** of the "Δt"
+above is `n (û·Δx)/c` — the ray travelling to a different place.  The reviewer
+caught this.  What the table really says is:
+
+* **geometry**: 55.5–61.9 m of landing-point offset — a genuine near-grazing
+  sensitivity (a ~1e-7 change in `n−1` shifts the perigee by ~0.5 m and the
+  landing point by tens of metres, `dL/dr_t ≈ −120 m per metre of perigee`).
+  Its **direction** consequence, measured properly at M3b from the optical
+  invariant, is **4.85–7.56 µrad of arrival direction** (not the 0.43–0.54 mrad
+  that comparing directions at two different crossing points would suggest);
+  that matters for the direction gate (M5), not for timing.
+* **timing at fixed endpoints**: **13–38 ps** (measured at M3b), 5000× smaller
+  than the raw number and consistent with M1's own 10–30 ps estimate — i.e. 3×
+  inside the 0.1 ns table budget.
+* **decomposition**: `spline3_stepped` gives 0.079 m / 0.25 ns of *geometry*, so
+  the `h²/6` defect accounts for 99.9 % of the geometry; its share of the
+  fixed-endpoint time is re-measured in M3b.
+
+Both halves of the defect are still worth fixing (**M2c**, pending, `corsika/`
+untouched) — for the direction and the path, not for a 200 ns delay.
 
 ### Other numbers worth keeping
 
@@ -483,7 +501,6 @@ clamped value 0 m a.s.l. and `min_height_minus_perigee` is NaN by construction
 (`r_t_is_perigee = 0` in the CSV).  τ reaches **26.7** at 91.475° (e^−26.7):
 horizontal Cherenkov light at 1.5 Mm of path is opaque, as expected.
 
-
 ### Azimuth flatness (the atmosphere has no φ dependence)
 
 Largest spread over all 970 valid (θ, h) cells, from
@@ -537,3 +554,99 @@ one beside it; the θ > 90° perigee handling is already exercised by 9000 contr
 rows with `r_t` down to 454 m a.s.l.; the τ column needs `atol_tau` tighter than
 1e-3 if the 0.99–1.01 target is to be judged at grazing angles (the 6.2e-3
 relative spread at low θ is the warning).
+
+
+---
+
+## M3b — geometry is not timing
+
+**Status: the M2b claim is corrected.**  The "182–207 ns" was geometry.  At fixed
+endpoints the production-vs-primary difference is **13–38 ps**, and the same
+measurement corrects a second number (the direction offset) as well.
+
+### What was wrong
+
+M2b compared the two models at the **same zenith angle** and read the difference
+of the optical paths as a timing error.  But two rays launched from O at the same
+θ cross a given height at *different points* — 54–62 m apart here — and 60 m / c
+is ~200 ns.  Fermat's principle makes the travel time stationary under path
+changes that keep the endpoints fixed, and the gradient of the travel time with
+respect to the emission point is the slowness vector, ∇_E T = n(E) û / c, so
+
+```
+T_B(E_A) = T_B(E_B) − (n_B/c)(û_B·Δx) + O(|Δx|²),        Δx = E_A − E_B
+```
+
+i.e. only the component of the separation **along** the ray survives.  Measured:
+that projection is **99.97 %** of the raw Δt.
+
+### The numbers (primary is the trajectory)
+
+| θ | h [m] | \|Δρ\| [m] | Δt raw [ns] | Δt Fermat [ps] | Δt ∫Δn ds [ps] | difference [ps] |
+|---|---|---|---|---|---|---|
+| 90.5° | 3 500 | 58.94 | −196.63 | **−12.61** | −12.60 | 0.011 |
+| 90.5° | 20 000 | 54.26 | −180.58 | **−33.95** | −33.90 | 0.052 |
+| 90.5° | 50 000 | 54.78 | −181.45 | **−33.62** | −33.53 | 0.091 |
+| 90.5° | 119 900 | 55.51 | −181.89 | **−33.70** | −33.56 | 0.146 |
+| 91° | 3 500 | 61.90 | −206.49 | **−18.18** | −18.16 | 0.019 |
+| 91° | 50 000 | 59.73 | −197.84 | **−37.06** | −36.95 | 0.109 |
+| 91° | 119 900 | 60.52 | −198.28 | **−37.15** | −36.98 | 0.175 |
+
+Over all 20 (θ, h) pairs: raw **−206.5 … −180.2 ns**, fixed-endpoint
+**−37.5 … −12.6 ps** — 5000× smaller, and consistent with M1's own 10–30 ps
+prediction.  **The two independent methods agree to 0.175 ps worst case**, which
+is the internal proof that neither is a first-order artefact: the Fermat
+projection is exact to first order in Δx, and `∫(n_B − n_A) ds / c` along the
+primary ray (obtained by giving the tracer a synthetic `α(h) = Δn/c`, so its τ
+state *is* the integral) is exact to first order in Δn.  τ is decomposed the same
+way (∇_E τ = α û): the raw Δτ is geometry-dominated, the fixed-endpoint Δτ is
+≤ 2.6e-4 absolute.
+
+**Decomposition at fixed endpoints**: `spline3_stepped` (corrected spline, slope
+still stepped) gives **−0.005 ps** and 0.069–0.081 m of geometry, against
+production's −37.5…−12.6 ps and 54.1–61.9 m — so the `h²/6` defect is ~99.9 % of
+*both*, and the kink's share is ~0.25 ns of raw path / 0.08 m of geometry.
+
+### The direction offset — a second correction
+
+The M2b text also called the geometry "0.43–0.54 mrad of arrival-direction
+offset".  That was the angle between the two rays' directions **at their
+different crossing points** — a trajectory-rotation artefact, not a direction
+error for a fixed source.  Measured properly, from the optical invariant
+`p = n r sinψ` of the ray that actually connects the same E and O
+(`dp = −0.321 … −0.792 m`):
+
+| quantity | value | meaning |
+|---|---|---|
+| **arrival** direction offset | **4.85 – 7.56 µrad** | the M5-relevant number: the same source arrives 5–8 µrad away |
+| launch rotation at E | 0.34 – 3.17 µrad | solved by Newton on the transverse miss (residual ≤ 0.46 m, i.e. ~0.01 µrad of rotation) |
+
+The two differ by the model's index difference at E (a "medium" term, −2.1 µrad
+here) and are consistent to the digits — both follow from the same `dp`.  Note
+that **5–8 µrad is 5–8× above the 1 µrad direction gate**, so the `h²/6` defect
+matters for M5 even though it is only 13–38 ps of timing.
+
+### The trap, measured (do not repeat it)
+
+You cannot get the fixed-endpoint time by forward-tracing from E_A with the
+primary's direction and reading `L_opt`: near the perigee the observer-sphere
+crossing is near-tangential and the path length absorbs the transverse miss
+*exactly* — a 24.7 m miss gave −82.4 ns, a 60.7 m miss −202.6 ns (both equal
+−miss/c to 1e-3 m).  That is the same artefact in another costume, and it is why
+Fermat projection or `∫Δn ds` must be used.  It is asserted in
+`tests/test_m3b.py::test_forward_trace_from_E_cannot_be_used_for_the_time`.
+
+### Deliverables
+
+`scripts/m3b_fixed_endpoints.py`, `tests/test_m3b.py` (5 cases),
+`results/M3b_fixed_endpoint.csv`, `results/M3b_summary.txt`; the M2b text in this
+file and the M2b/M4 rows in `Plan.md` are corrected in the same commit.
+
+### Next (M4)
+
+Unchanged in substance, but with the gate now stated at fixed endpoints (§4 of
+`Plan.md`): build the table on the **primary** model with the `√(r−r_t)`
+substitution, compare at the same (θ,φ,h) — `|Δρ| ≤ 1 cm`, `|Δt| < 0.1 ns` (raw
+and with the `n·Δρ_∥/c` term removed), `τ` ratio 0.99–1.01 — report per θ with
+85°–92° separate, memory and build time, then repeat on the production set and
+report (not mask) any failing cell in 91.4°–91.62°.

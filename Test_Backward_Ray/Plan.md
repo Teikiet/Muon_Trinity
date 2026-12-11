@@ -100,11 +100,12 @@ dense there, and M3's deliverable is the valid / ground-blocked count against θ
 
 | metric | definition | target | milestone |
 |---|---|---|---|
-| position | \|Δρ\| of the landing point on the observation sphere (Ground) or at the dish (Telescope) | < 1 cm (θ ≤ 85°), < 10 cm (85°–92°) | M4 |
+| position | \|Δρ\| = \|E_table − E_control\| at the **same (θ, φ, h)** | **≤ 1 cm for every θ ∈ [0°, 92°]** — no relaxed band (the control's own position error is 1e-4 m, so this measures the table); per-θ residuals reported, 85°–92° broken out separately | M4 |
+| **time (table)** | Δt = t_table − t_control at the same (θ, φ, h), **reported both raw and with the `n·Δρ_∥/c` term removed** (a 1 cm position error contributes ≤ 33 ps) | **< 0.1 ns** for every θ ∈ [0°, 92°]; 85°–92° reported separately with the *same* limit | M4 |
 | direction | angle between `u_req` and the control direction | < 1 µrad | M5 |
-| **time (table)** | Δt = t_table − t_exact, measured against the **primary** reference | **< 0.1 ns for every θ ∈ [0°, 92°]**; 85°–92° reported **separately**, with the *same* limit — no relaxed bound | M4 |
-| **time (tracer)** | Δt vs the C++ reference | **< 0.01 ns** (stricter by design; this is the identity test, not the table) | **M2** |
-| absorption | τ_table/τ_exact, and the same on `e^−τ` | **0.99–1.01** | M4 |
+| **time (tracer)** | Δt vs the C++ reference | **< 0.01 ns** (identity test, not the table) | **M2** |
+| **time (model)** | Δt between two *models* at **fixed endpoints** (Fermat projection `n û·Δx/c`, or `∫Δn ds/c`) | report only — and the raw same-(θ,h) Δt must **never** be quoted as a timing error: it is geometry (`n·û·Δx/c`).  Measured 13–38 ps for production-vs-primary, against a raw 182–207 ns | **M3b** |
+| absorption | τ_table/τ_control, and the same on `e^−τ` | **0.99–1.01** | M4 |
 | refusals | fraction of valid control rays the table rejects | 0 | M4 |
 | false accepts | table accepts a ray the control says misses or hits ground | 0 | M4 |
 | Newton | iterations, failures | ≤ 20, 0 failures | M5 |
@@ -150,14 +151,26 @@ a preempted guest job can be resubmitted without redoing work.  Large products
 | **M1** | atmosphere/geometry + tests + C++ dump comparison | interpolation & R_E match the C++ | **DONE — 34 tests pass; 12000 nodes and 32 probes agree bit-identically** |
 | **M1b** | `Plan.md` spec, heights top 119.9 km, grids, above-grid policy, spline decision | reviewer conditions 1 + 2 | **DONE** |
 | **M2** | `exact_tracer.py` + `ref/dp5_ref.cpp`: `p` conservation through the perigee, reciprocity, step convergence, ~20 rays vs the C++ | 1 cm / **0.01 ns**; `p` drift < 1e-9 | **DONE for θ ≤ 85° (5.7e-4 m / 1.1e-3 ns at 30°). The grazing residual was the table's kinked dN/dh, attributed; the same 20 rays now meet the gate at *every* θ on the smooth model (M2b).** |
-| **M2b** | `tbr/model.py` primary/secondary switch, the C++ reference on the same smooth model (`--model spline`, reads `ref/spline50.txt`), 90.5°/91° convergence, perigee `p`, production-vs-primary gap. | 1 cm / 0.01 ns on the **primary** model; `p` < 1e-9 | **DONE — 20 rays × 10 heights: max 4.9e-4 m / 1.4e-3 ns (grazing 90.5°: 375× / 356× better than the production model); p through the perigee 1.4e-13; the production C++ is 62 m / 207 ns away from the primary model at grazing angles, 99.9 % of it the `h²/6` spline** |
+| **M2b** | `tbr/model.py` primary/secondary switch, the C++ reference on the same smooth model (`--model spline`, reads `ref/spline50.txt`), 90.5°/91° convergence, perigee `p`, production-vs-primary gap. | 1 cm / 0.01 ns on the **primary** model; `p` < 1e-9 | **DONE — 20 rays × 10 heights: max 4.9e-4 m / 1.4e-3 ns (grazing 90.5°: 375× / 356× better than the production model); p through the perigee 1.4e-13; the production model is 55–62 m of *landing-point* offset from the primary at grazing angles (99.9 % of it the `h²/6` spline) — see M3b for the corrected timing reading** |
+| **M3b** | fixed-endpoint comparison (`scripts/m3b_fixed_endpoints.py`): Fermat projection + `∫Δn ds/c` along the primary ray, direction offset from the optical invariant | the raw same-θ Δt is geometry, not a delay | **DONE — the raw 182–207 ns is 99.97 % `n·û·Δx/c`; at fixed endpoints **13–38 ps** (two independent methods agreeing to 0.175 ps worst), 5000× smaller and consistent with M1's 10–30 ps; direction offset **4.85–7.56 µrad** (arrival), not the 0.43–0.54 mrad a two-point comparison suggests** |
 | **M2c** | **PENDING — separate task, do NOT start before M3:** fix the C++ (`corsika/`) — spline `h²/3` + a continuous (non-stepped) derivative, one commit, then re-run the 20-ray comparison; expected ≈1 cm / 0.01 ns at 90.5° | the M2b comparison, re-run against the fixed C++ | pending |
 | **M3** | 10⁵ control pairs on CHPC (one θ per task, 100 φ × 10 h), completeness + azimuth-flatness checks, per-θ and per-(θ,h) tables, secondary-model controls | θ>90° perigee handling; metrics flat in φ | **DONE — exactly 100 000 (θ,φ,h) rows per model, `97 000 valid + 3 000 ground-blocked + 0 failed`; primary azimuth spreads at the tolerance floor (ρ 9.2e-5 m, L 1.5e-4 m, t 0.51 ps, τ 1.5e-3, p 2.8e-9 m) = PASS; production FAILS the same check at 3.2e-2 m / 107 ps (the kink, M2b again); 2.6 s median per task, no C++ port needed** |
-| **M4** | table + Ground lookup, 500/1000/2000/4000 nodes, against **both** control sets | §4 targets; zero refusals 85°–92° | |
+| **M4** | `tbr/backward_table.py` — the table on the **primary** model with the `√(r−r_t)` perigee substitution + Ground lookup; 500/1000/2000/4000 nodes; compared against **both** control sets at the same (θ,φ,h) | §4 targets, per θ; 85°–92° reported separately; zero refusals; memory and build time reported | |
 | **M5** | Telescope inversion + Jacobian, several pointings | Newton ≤20 iters, 0 failures; `|δ_pred−δ_meas|/|δ_meas| < 1 %` | |
 | **M6** | node convergence, timings, `results/REPORT.md` | production grid chosen; C++ port yes/no (the C++ fix of M2c is presumed in) | |
 
+**M4 spec (the reviewer's wording, restated at M3b).**  Build the backward table
+on the **primary** model, with the `√(r−r_t)` substitution near the perigee.
+Report residuals for each θ, with **85°–92° given separately**, plus the table's
+**memory use and build time**; then repeat the whole comparison on the
+**production** control set (same-model comparisons at the same (θ,φ,h); for the
+secondary set also give the fixed-endpoint numbers of §4).  If any cell in
+**91.4°–91.62°** fails — the band where the perigee is 0–450 m a.s.l. and the
+table is hardest — report it explicitly.  Do not mask it and do not drop it from
+the denominator.
+
 ## 8. Risks and mitigations
+
 
 1. **`φ(θ_obs)` is non-monotonic near the horizon** → bracket first, detect
    multiple roots, refuse instead of returning the wrong one (also the

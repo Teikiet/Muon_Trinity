@@ -39,9 +39,22 @@ python3 scripts/gen_control.py --model primary --task 0    # one task = one thet
 slurm/submit_all.sh                              # the 2 x 100-task arrays + merge
 slurm/submit_all.sh --local 16                   # same, without Slurm
 python3 scripts/merge_results.py --model both    # tables + completeness/flatness
+python3 scripts/m3b_fixed_endpoints.py           # fixed-endpoint comparison (~10 min)
 ```
 
 Environment overrides: `TBR_ATM`, `TBR_ABS`, `TBR_DUMP`, `TBR_BIN`, `TBR_OUT`.
+
+## Geometry is not timing (M3b)
+
+Two models traced from the **same zenith angle** cross a given height at
+*different* points — 55–62 m apart at 90.5°–91°, which is 182–207 ns of extra
+path.  That is geometry, not a delay.  At **fixed endpoints** the
+production-vs-primary difference is **13–38 ps** (`results/M3b_*.csv`), measured
+twice: by the Fermat projection `n û·Δx/c` (the gradient of the travel time with
+respect to the emission point is the slowness vector) and by
+`∫(n_B − n_A) ds / c` along the primary ray.  Never quote a raw same-angle Δt as
+a timing error, and never read the time off a forward trace near the perigee
+(its near-tangential crossing absorbs the transverse miss into `L_opt`).
 
 ## The control set (M3)
 
