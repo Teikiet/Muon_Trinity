@@ -1,0 +1,37 @@
+[primary] rows: 100000  (expected 100000)  unique (theta,phi,h): 100000
+[primary] statuses present: ['ground-blocked', 'valid']
+[primary] valid 97000 + ground-blocked 3000 + failed 0 = 100000
+[primary] missing (theta,phi,h) of the full 100x100x10 grid: 0
+[primary] COMPLETENESS: PASS
+[primary] model: primary [spline denom=3.0, analytic dN/dh, 50 file nodes]
+[primary] tasks: 100, runtime per task min 0.74 s / median 2.64 s / max 9.79 s, sum 295.5 s
+[primary] theta with ground-blocked rows: 3 (91.650..92.000 deg)
+[primary] failed rows total: 0
+[primary] azimuth flatness, largest spread over all (theta, h), against the tolerance floor:
+[primary]   spread_rho_m   9.239e-05 m (floor 0.0002) ok
+[primary]   spread_L_m     1.533e-04 m (floor 0.0002) ok
+[primary]   spread_t_ps    5.114e-01 ps (floor 0.667128) ok
+[primary]   spread_tau     1.547e-03  (floor 0.002) ok
+[primary]   spread_p_m     2.794e-09 m (floor 1e-08) ok
+[primary]   rel_rho 1.449e-11  rel_L 4.289e-08  rel_t 4.289e-08  rel_tau 6.200e-03
+[primary]   verdict: PASS - every spread is at or below the tracer's own tolerance floor, i.e. numerical noise; the atmosphere has no phi dependence
+[production] rows: 100000  (expected 100000)  unique (theta,phi,h): 100000
+[production] statuses present: ['ground-blocked', 'valid']
+[production] valid 97000 + ground-blocked 3000 + failed 0 = 100000
+[production] missing (theta,phi,h) of the full 100x100x10 grid: 0
+[production] COMPLETENESS: PASS
+[production] model: production [spline denom=6.0 = C++ as built, stepped per-10 m-cell dN/dh]
+[production] tasks: 100, runtime per task min 1.09 s / median 6.34 s / max 90.15 s, sum 2462.7 s
+[production] theta with ground-blocked rows: 3 (91.650..92.000 deg)
+[production] failed rows total: 0
+[production] azimuth flatness, largest spread over all (theta, h), against the tolerance floor:
+[production]   spread_rho_m   9.197e-05 m (floor 0.0002) ok
+[production]   spread_L_m     3.198e-02 m (floor 0.0002) ABOVE FLOOR
+[production]   spread_t_ps    1.067e+02 ps (floor 0.667128) ABOVE FLOOR
+[production]   spread_tau     8.339e-04  (floor 0.002) ok
+[production]   spread_p_m     2.794e-09 m (floor 1e-08) ok
+[production]   rel_rho 1.441e-11  rel_L 1.521e-07  rel_t 1.521e-07  rel_tau 2.882e-03
+[production]   verdict: FAIL - every spread is at or below the tracer's own tolerance floor, i.e. numerical noise; the atmosphere has no phi dependence
+[production]   NOTE: the excess is the kink, not a phi dependence. The production model's per-10 m-cell constant slope makes the adaptive STEP SEQUENCE phi-sensitive (M2b: the same defect gives 7.9e-2 m / 0.26 ns of model error at grazing angles).  The primary model has no such sensitivity, which is why it is the reference; the production set is kept only for M4's side-by-side comparison.
+OVERALL COMPLETENESS: PASS
+OVERALL azimuth flatness: primary PASS, production FAIL (expected for production - see the note)

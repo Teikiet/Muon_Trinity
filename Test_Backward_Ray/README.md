@@ -34,9 +34,29 @@ g++ -O3 -std=c++17 -I ~/corsika -o ref/dp5_ref ref/dp5_ref.cpp
 python3 scripts/m2_compare.py                    # both models, 20 rays x 10 heights
 python3 scripts/m2b_primary.py                   # the M2b grazing measurements
 python3 scripts/m2_plot.py                       # results/M2_convergence.png
+python3 scripts/gen_control.py --list-tasks      # task index -> theta
+python3 scripts/gen_control.py --model primary --task 0    # one task = one theta
+slurm/submit_all.sh                              # the 2 x 100-task arrays + merge
+slurm/submit_all.sh --local 16                   # same, without Slurm
+python3 scripts/merge_results.py --model both    # tables + completeness/flatness
 ```
 
 Environment overrides: `TBR_ATM`, `TBR_ABS`, `TBR_DUMP`, `TBR_BIN`, `TBR_OUT`.
+
+## The control set (M3)
+
+10⁵ pairs = 100 θ × 100 φ × 10 heights, generated one θ per Slurm task into
+`$OUT_ROOT/control/<model>/theta_<idx>.npz` (scratch, never git).  Per pair: the
+emission point `E`, the local direction there, `L`, `L_opt`, `τ`, and `θ`, `φ`,
+`h`, `p`, `r_t`, `status`; the model variant is in the file header.  `status` is
+`valid`, `ground-blocked` (θ ≳ 91.62°, the refracted horizon at 2944 m) or
+`failed` — a blocked ray is a row with a status, never a missing row, so
+`valid + ground-blocked + failed = 100 000` exactly.
+
+`scripts/merge_results.py` writes `results/M3_control_summary.csv` (per θ),
+`results/M3_control_bands.csv` (per θ,h medians — what M4 compares against),
+`results/M3_azimuth_flatness.csv` and `results/M3_checks.txt` (the completeness
+verdict, the largest azimuth spreads, the runtime per task).
 
 ## Model variants (M2b)
 

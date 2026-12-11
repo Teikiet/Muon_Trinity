@@ -401,3 +401,139 @@ change, `ref/dp5_ref.cpp` (+ built binary), `ref/spline50.txt`,
 budget, so the C++ fix (**M2c**, pending, `corsika/` untouched) must do *both*
 halves: `h²/3` **and** a continuous derivative.
 
+
+
+---
+
+## M3 — the 10⁵ control set on CHPC
+
+**Status: PASS.**  Completeness is exact for both models; the azimuth-flatness
+check passes for the primary model (and fails for the production one, for the
+reason M2b identified — see below, that failure *is* a result).
+
+### How it was generated
+
+`slurm/submit_all.sh` → two `--array=0-99` jobs (`owner-guest`,
+`kingspeak-guest`, 1 CPU / 4 G / 1 h each) + one merge job with
+`--dependency=afterok`.  One task = one θ, all 100 φ × 10 heights, one backward
+trace per (θ, φ) with `h_targets = HEIGHTS` so all ten crossings come from a
+single pass and every emission point provably connects to the observer.  Output:
+`$OUT_ROOT/control/<model>/theta_<idx>.npz` on scratch, with the full header
+(model label, grid, observer/ground/earth, wavelength, counts, runtime).
+
+**Two infrastructure events, both handled:** 52 of the 200 tasks died with
+`slurmstepd: error: couldn't chdir to .../Test_Backward_Ray: No such file or
+directory` — a transient NFS hiccup on some compute nodes, not a code error.
+Because a task exits 0 immediately when its output exists, the 52 were simply
+re-run (`slurm/submit_all.sh --local 8`; the missing-file list is the ground
+truth, not the job state).  The merge job was cancelled (it was stuck in
+`DependencyNeverSatisfied`) and run afterwards.
+
+| model | tasks | runtime per task (min / median / max) | total |
+|---|---|---|---|
+| primary | 100 | 0.74 s / 2.64 s / 9.79 s | 295.5 s |
+| production | 100 | 1.09 s / 6.34 s / 90.15 s | 2462.7 s |
+
+(The production model is 8× slower: its kinked derivative forces the step size
+down.  Its worst task is θ = 91.475°, 86 s for 100 rays.)  **No C++ port is
+needed**, as M2 predicted.
+
+### The completeness check (the exact wording the reviewer asked for)
+
+> the merged output has exactly 100 000 `(θ, φ, h)` rows, each with a status;
+> `valid + ground-blocked + failed = 100 000`
+
+| model | rows | unique (θ,φ,h) | valid | ground-blocked | failed | missing of the 100×100×10 grid |
+|---|---|---|---|---|---|---|
+| primary | **100 000** | 100 000 | **97 000** | **3 000** | **0** | 0 |
+| production | **100 000** | 100 000 | **97 000** | **3 000** | **0** | 0 |
+
+So the count is **complete**, not short: a ground-blocked ray is a row with a
+status (`ground-blocked`, with `L`, `L_opt`, `τ` = NaN), never a missing row.
+
+### The horizon: 91.62°, not 91.74°
+
+The handoff quotes θ ≈ 91.74° for the horizon at 2944 m; that is the
+**geometric** value (`sin θ = R_E/r_obs`).  The **refracted** horizon — where the
+perigee actually reaches the ground — is **91.62°**: the tracer (both models
+agree to 0.05 m in `r_t`) gives `r_t = 5.2 m` at 91.60° and hits the ground at
+91.65°.  Refraction bends a grazing ray *into* the ground, so the blocked range
+is 0.12° wider than the geometric one.  Three of the 100 θ nodes (91.65, 91.825,
+92.0) are therefore fully blocked — 3000 rows.
+
+Per-θ numbers for every θ > 90° that is *not* blocked, from
+`results/M3_control_summary.csv` (primary model; `r_t` is the perigee above sea
+level, "gap" = smallest height − perigee over the ten heights):
+
+| θ [°] | valid rows | r_t [m a.s.l.] | smallest gap [m] | median L [m] | median t [ns] | median τ |
+|---|---|---|---|---|---|---|
+| 90.075 | 1000 | 2937.7 | 562.3 | 466 484 | 1.556e6 | 10.29 |
+| 90.250 | 1000 | 2873.6 | 626.4 | 490 233 | 1.635e6 | 11.27 |
+| 90.425 | 1000 | 2740.4 | 759.6 | 515 279 | 1.719e6 | 12.35 |
+| 90.600 | 1000 | 2537.6 | 962.4 | 541 662 | 1.807e6 | 13.51 |
+| 90.775 | 1000 | 2264.8 | 1235.2 | 569 433 | 1.900e6 | 14.73 |
+| 90.950 | 1000 | 1921.2 | 1578.8 | 598 658 | 1.997e6 | 16.75 |
+| 91.125 | 1000 | 1505.6 | 1994.4 | 629 378 | 2.100e6 | 19.21 |
+| 91.300 | 1000 | 1017.0 | 2483.0 | 661 563 | 2.207e6 | 21.38 |
+| 91.475 | 1000 | 454.2 | 3045.8 | 695 296 | 2.320e6 | 26.67 |
+| 91.650 / 91.825 / 92.000 | 0 | 0 (clamped) | — | — | — | — |
+
+For θ ≤ 90° the ray never turns above the ground, so `r_t` is the tracer's
+clamped value 0 m a.s.l. and `min_height_minus_perigee` is NaN by construction
+(`r_t_is_perigee = 0` in the CSV).  τ reaches **26.7** at 91.475° (e^−26.7):
+horizontal Cherenkov light at 1.5 Mm of path is opaque, as expected.
+
+
+### Azimuth flatness (the atmosphere has no φ dependence)
+
+Largest spread over all 970 valid (θ, h) cells, from
+`results/M3_azimuth_flatness.csv`:
+
+| quantity | primary | production | floor implied by the tracer's own tolerance |
+|---|---|---|---|
+| ρ = \|E\| | 9.2e-5 m (1.4e-11 rel) | 9.2e-5 m (1.4e-11 rel) | 2e-4 m (`tol_radius_m = 1e-4`) |
+| L | **1.5e-4 m** (4.3e-8 rel) | **3.2e-2 m** (1.5e-7 rel) | 2e-4 m |
+| t | **0.51 ps** | **107 ps** | 0.67 ps (= 2e-4 m / c) |
+| τ | 1.5e-3 (6.2e-3 rel, at θ = 37°, h = 5 km) | 8.3e-4 (2.9e-3 rel) | 2e-3 (`atol_tau = 1e-3`) |
+| p | 2.8e-9 m (4.4e-16 rel) | 2.8e-9 m | 1e-8 m (machine) |
+
+**Primary: PASS** — every spread sits at the tracer's own tolerance floor, which
+is the right reading of "must be numerical noise".  Probed directly rather than
+asserted (and pinned by `tests/test_m3_control.py`):
+
+| probe at θ = 37°, h = 5 km | ρ spread | L spread | τ spread |
+|---|---|---|---|
+| shipped (`tol_radius_m = 1e-4`, `atol_tau = 1e-3`) | 4.8e-5 m | 6.0e-5 m | 5.0e-4 |
+| `tol_radius_m = 1e-6` | **4.9e-7 m** | **6.3e-7 m** | — |
+| `atol_tau = 1e-6` | — | — | **0.0** |
+
+So ρ/L/t are the crossing bisection's 1e-4 m and τ is the deliberately loose
+`atol_tau` (M2 trap 6: α is piecewise constant per 1 km slab, so the τ estimator
+is O(h) and pessimistic).  A real φ dependence would shrink with neither.
+
+**Production: FAIL, and that is M2b again.**  Its L and t spreads are 200× and
+210× the floor.  The kinked derivative makes the *adaptive step sequence*
+φ-sensitive (different roundings pick different steps across the 10 m faces), so
+a control set built on it is not azimuth-flat at the 3 cm / 100 ps level —
+independent confirmation of the M2b finding from a completely different
+direction (there it was a 7.9e-2 m model gap at grazing angles).  The production
+set is kept only for M4's side-by-side comparison.
+
+### Deliverables
+
+`scripts/gen_control.py`, `scripts/merge_results.py`, `slurm/control_array.sbatch`,
+`slurm/submit_all.sh`, `tests/test_m3_control.py` (4 cases), and the committed
+summaries `results/M3_control_summary.csv` (per θ),
+`results/M3_control_bands.csv` (per θ,h medians/min/max over φ — what M4 compares
+against), `results/M3_azimuth_flatness.csv`, `results/M3_checks.txt`.  The
+10⁵-row products themselves live on scratch
+(`/scratch/general/vast/u1520754/tbr/control/<model>/`, 100 `.npz` per model,
+~2 MB each) and are regenerated by `slurm/submit_all.sh` in minutes.
+
+### Next (M4)
+
+Build the table against the **primary** control set and show the **production**
+one beside it; the θ > 90° perigee handling is already exercised by 9000 control
+rows with `r_t` down to 454 m a.s.l.; the τ column needs `atol_tau` tighter than
+1e-3 if the 0.99–1.01 target is to be judged at grazing angles (the 6.2e-3
+relative spread at low θ is the warning).

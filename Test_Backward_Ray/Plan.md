@@ -113,12 +113,16 @@ dense there, and M3's deliverable is the valid / ground-blocked count against θ
 
 ## 5. CHPC / Slurm
 
-Two job arrays of **100 tasks** plus one serial job; `slurm/submit_all.sh`
-chains them with `sbatch --parsable` and `--dependency=afterok:<ctrl>:<table>`.
+Two job arrays of **100 tasks** plus one serial merge job; `slurm/submit_all.sh`
+chains them with `sbatch --parsable` and `--dependency=afterok:<ctrl>`.  A
+`--local N` mode runs the same 200 tasks with `N` parallel local workers, which
+is what was used to repair the tasks that lost their compute node (see
+Result.md M3).
 
 | job | script | layout |
 |---|---|---|
-| control | `slurm/control_array.sbatch` | `--array=0-99`, one θ per task, all 100 φ × 10 heights in it, 1 h, 6 G, `owner-guest`/`kingspeak-guest` |
+| control | `slurm/control_array.sbatch` | `--array=0-99`, one θ per task, all 100 φ × 10 heights in it, 1 h, 4 G, `owner-guest`/`kingspeak-guest` |
+| merge | `slurm/submit_all.sh` (`--wrap`) | `scripts/merge_results.py --model both`, after both arrays |
 | table | `slurm/table.sbatch` | no array; builds and caches 500 / 1000 / 2000 / 4000 nodes |
 | compare | `slurm/compare_array.sbatch` | `--array=0-99`, same layout as control, depends on both |
 
@@ -136,7 +140,7 @@ a preempted guest job can be resubmitted without redoing work.  Large products
 | `tbr/exact_tracer.py` | RK4 in Cartesian `(x, û)` on `d/ds(n û) = ∇n` with `L`, `L_opt`, `τ` carried in the stages; step doubling for the error estimate; crossing located by re-landing on the target radius; takes an `AtmProfile` (= production) **or any model object** | **M2 done** |
 | `tbr/backward_table.py` | builder + Ground lookup + Telescope inversion (Newton on `φ(θ_obs; r_e) = φ_E`) | M4/M5 |
 | `tbr/compare.py` | the metric table of §4 | M4 |
-| `scripts/*`, `slurm/*` | control generation, table build, comparison, merge, plots | M3+ |
+| `scripts/gen_control.py`, `scripts/merge_results.py`, `slurm/*` | control generation (one θ per task), the completeness + azimuth-flatness checks, the per-θ and per-(θ,h) tables, plots | **M3 done** |
 | `ref/dp5_ref.cpp` | standalone C++ reference: includes the C++'s own `Dopri5.hpp` + `RefractiveIndexTable.hpp` (header-only, no framework dependencies); `--model spline` (primary, reads `ref/spline50.txt`) or `--model production` (the C++ as built, reads the CHER_DUMP_TABLE dump); **no CORSIKA build, no link** | **M2b done** |
 
 ## 7. Milestones
@@ -148,7 +152,7 @@ a preempted guest job can be resubmitted without redoing work.  Large products
 | **M2** | `exact_tracer.py` + `ref/dp5_ref.cpp`: `p` conservation through the perigee, reciprocity, step convergence, ~20 rays vs the C++ | 1 cm / **0.01 ns**; `p` drift < 1e-9 | **DONE for θ ≤ 85° (5.7e-4 m / 1.1e-3 ns at 30°). The grazing residual was the table's kinked dN/dh, attributed; the same 20 rays now meet the gate at *every* θ on the smooth model (M2b).** |
 | **M2b** | `tbr/model.py` primary/secondary switch, the C++ reference on the same smooth model (`--model spline`, reads `ref/spline50.txt`), 90.5°/91° convergence, perigee `p`, production-vs-primary gap. | 1 cm / 0.01 ns on the **primary** model; `p` < 1e-9 | **DONE — 20 rays × 10 heights: max 4.9e-4 m / 1.4e-3 ns (grazing 90.5°: 375× / 356× better than the production model); p through the perigee 1.4e-13; the production C++ is 62 m / 207 ns away from the primary model at grazing angles, 99.9 % of it the `h²/6` spline** |
 | **M2c** | **PENDING — separate task, do NOT start before M3:** fix the C++ (`corsika/`) — spline `h²/3` + a continuous (non-stepped) derivative, one commit, then re-run the 20-ray comparison; expected ≈1 cm / 0.01 ns at 90.5° | the M2b comparison, re-run against the fixed C++ | pending |
-| **M3** | 10⁵ control pairs on CHPC + validity/branch summary | θ>90° perigee handling; metrics flat in φ | |
+| **M3** | 10⁵ control pairs on CHPC (one θ per task, 100 φ × 10 h), completeness + azimuth-flatness checks, per-θ and per-(θ,h) tables, secondary-model controls | θ>90° perigee handling; metrics flat in φ | **DONE — exactly 100 000 (θ,φ,h) rows per model, `97 000 valid + 3 000 ground-blocked + 0 failed`; primary azimuth spreads at the tolerance floor (ρ 9.2e-5 m, L 1.5e-4 m, t 0.51 ps, τ 1.5e-3, p 2.8e-9 m) = PASS; production FAILS the same check at 3.2e-2 m / 107 ps (the kink, M2b again); 2.6 s median per task, no C++ port needed** |
 | **M4** | table + Ground lookup, 500/1000/2000/4000 nodes, against **both** control sets | §4 targets; zero refusals 85°–92° | |
 | **M5** | Telescope inversion + Jacobian, several pointings | Newton ≤20 iters, 0 failures; `|δ_pred−δ_meas|/|δ_meas| < 1 %` | |
 | **M6** | node convergence, timings, `results/REPORT.md` | production grid chosen; C++ port yes/no (the C++ fix of M2c is presumed in) | |
