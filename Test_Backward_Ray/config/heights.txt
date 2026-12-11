@@ -1,6 +1,12 @@
 # Production heights for the control set [m above sea level].
-# Log-spaced from just above the observation level (2944 m) to the top of the
-# atmosphere file (120 km).  10 values, as specified in the plan.
+# 10 log-spaced nodes from just above the observation level (2944 m) to the top
+# of the usable atmosphere.
+#
+# The top node is 119900 m, NOT 120000: the C++ fine grid ends at 119.99 km
+# (12000 nodes, Result.md M1 finding 2), and above it the runtime lookup and the
+# RefractiveIndexTable disagree.  Staying 90 m below the top keeps every control
+# ray and every table lookup strictly inside the grid, where the Python and the
+# C++ agree bit-identically.  See Plan.md "Above-grid policy".
 3500
 5000
 7000
@@ -10,4 +16,5 @@
 30000
 50000
 80000
-120000
+119900
+
