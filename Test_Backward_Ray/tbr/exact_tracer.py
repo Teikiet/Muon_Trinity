@@ -110,6 +110,22 @@ class AtmFast:
         N = math.exp(self.lnN[i] + b * (h_asl_m - self.alt[i]))
         return N, b * N
 
+    def N_and_derivs(self, h_asl_m):
+        """(N, dN/dh, d²N/dh²) - the C++'s per-cell exponential, N'' = b² N.
+
+        The log slope is constant inside a cell (this is the production model's
+        defining property), so within a cell the second derivative is exact; the
+        jumps at the 10 m faces are the kink M2b measured.
+        """
+        if h_asl_m <= 0.0:
+            return self.N0, 0.0, 0.0
+        if h_asl_m >= self.top:
+            return 0.0, 0.0, 0.0
+        i = bisect.bisect_right(self.alt, h_asl_m) - 1
+        b = self.b[i]
+        N = math.exp(self.lnN[i] + b * (h_asl_m - self.alt[i]))
+        return N, b * N, b * b * N
+
     def n_of(self, h_asl_m):
         return 1.0 + self.N_and_dNdh(h_asl_m)[0] * self.f_phase
 

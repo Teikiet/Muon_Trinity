@@ -650,3 +650,97 @@ substitution, compare at the same (θ,φ,h) — `|Δρ| ≤ 1 cm`, `|Δt| < 0.1 
 and with the `n·Δρ_∥/c` term removed), `τ` ratio 0.99–1.01 — report per θ with
 85°–92° separate, memory and build time, then repeat on the production set and
 report (not mask) any failing cell in 91.4°–91.62°.
+
+
+---
+
+## M4a — the tighter grazing control (done) and the backward table (partial)
+
+**Status: the Step-0 wording and the Step-1 control are DONE and verified.  The
+table is built and its quadrature and validity rule are verified, but its
+interpolation across p near native θ = 90° does not yet reach the gate — with the
+numbers below and the failures listed, not masked.**
+
+### Step 0 — the gate wording (Plan.md §4)
+
+> **Pass/fail uses the raw |Δt| < 0.1 ns.  The value with n·Δρ∥/c removed is a
+> diagnostic only and cannot be used to pass a cell.**
+
+Also mirrored in the `time (table)` row and in every M4 CSV header.
+
+### Step 1 — tighter primary control for θ ∈ [85°, 92°]
+
+`scripts/gen_control.py` gained `--tag/--atol-tau/--tol-radius/--theta-range` and
+`scripts/merge_results.py` gained `--tag/--prefix` (subset completeness), so the
+band was regenerated with **`atol_tau = 1e-6`, `tol_radius = 1e-5`** into
+`$OUT_ROOT/control_TIGHT/primary/` — **the M3 files are untouched**.
+
+* 41 tasks (θ = 85.0° … 92.0°), 3.4–9.5 s each, 214 s total;
+* **41 000 rows exactly**, unique 41 000, **missing 0**;
+  `38 000 valid + 3 000 ground-blocked + 0 failed = 41 000` ✓
+* azimuth spread (worst over the band): ρ **1.85e-6 m**, L **9.7e-6 m**,
+  t **0.032 ps**, **τ 2.7e-5 absolute**, p 2.8e-9 m — 50× tighter than M3;
+* at the largest optical depth in the set (θ = 91.475°, τ = 26.7) the τ spread is
+  **8.1e-10 absolute, 3.0e-11 relative** — so the 0.99–1.01 τ-ratio target is
+  judgeable up to τ ≈ 27 by a margin of 10⁸ ✓ (the brief's requirement);
+* the largest *relative* τ spread anywhere is 8.0e-6 (θ = 86.05°, h = 15 km,
+  where τ is smallest) — still ≪ 1 %.
+
+`results/M4_tight_*.csv`, `results/M4_tight_checks.txt`.
+
+### Step 2/3 — the table, and what it currently achieves
+
+`tbr/backward_table.py` + `scripts/m4_table.py`.  Verified:
+
+| property | measured |
+|---|---|
+| quadrature at its own nodes | reproduces a direct composite Gauss to ~1e-9 relative (Φ, L, L_opt, τ) |
+| vertical ray (θ = 0) | Φ = 0 exactly, L within 3.3e-5 m of the tracer, \|Δt\| = 8.9e-3 ns, τ 1.4 % |
+| validity rule | **0 refusals and 0 false accepts** over all 410 cells of the band (the analytic rule `θ < 90 or q(r_ground) < p` *is* the tracer's) |
+| horizon | the rule puts it at **91.602°**, matching the tracer (91.74° is the geometric value) |
+| perigee regularisation | `B(0) = 2 p q′(r_t)` exactly; series and direct form agree to the O(v⁴) truncation |
+
+**Node convergence** (401 p-nodes × 10 heights at the ten production heights; the
+residuals are the worst over the 41 θ of the tight band, at φ = 0):
+
+| nodes | \|Δρ\| max | \|Δt\| raw max | \|τ ratio − 1\| max | θ passing all three | memory | build |
+|---|---|---|---|---|---|---|
+| 510 | 1.51e4 m | 4.94e4 ns | 5.2e-2 | 6 / 41 | 33 kB | 5.7 s |
+| 1010 | 8.58e3 m | 2.81e4 ns | 3.5e-2 | 10 / 41 | 65 kB | 11.3 s |
+| 2010 | 4.62e3 m | 1.51e4 ns | 2.1e-2 | 8 / 41 | 130 kB | 22.8 s |
+| 4010 | 2.27e3 m | 7.44e3 ns | 1.1e-2 | 9 / 41 | 260 kB | 45.2 s |
+
+**The limiter is the native θ = 90° pole.**  A ray leaving the observer at
+θ → 90° needs a path ≈ h/cos θ to gain height, so Φ(θ) and L(θ) carry a 1/cos θ
+structure — a boundary layer of width √(h/R) ≈ 7° at h = 119.9 km.  The measured
+convergence is **~Δp^−0.9**, not Δp^−4: the residual is dominated by the few cells
+inside that layer (θ ≈ 89.9–91.3°), and 1 cm there would need ~10¹⁰ nodes.
+Everywhere else the table behaves as a cubic should.
+
+**The hardest band, 91.4°–91.62°, one cell at a time**
+(`results/M4_band_primary.csv`, 4000 nodes) — the θ = 91.475° column, worst over φ:
+
+| h [m] | \|Δρ\| [m] | \|Δt\| raw [ns] | \|Δt\| diagnostic [ns] | τ ratio | dθ [µrad] | verdict |
+|---|---|---|---|---|---|---|
+| 3 500 | 0.0535 | 0.178 | 1.1e-6 | 1.0000 | 4.09 | ρ ×5.4, t ×1.8, τ ✓ |
+| 5 000 | 0.0534 | 0.178 | 1.1e-6 | 1.0000 | 3.82 | ρ ×5.3, t ×1.8, τ ✓ |
+| 7 000 … 119 900 | 0.0534 | 0.178 | ≤ 1.1e-6 | 1.0000 | ≤ 4.09 | same |
+
+so the *hardest* cells in the whole set miss by only 5.4× / 1.8×, and the
+**diagnostic** |Δt| is 1e-6 ns — the raw Δt is *entirely* the `n·Δρ∥/c` crosstalk
+of the 5.3 cm position error (5.3 cm / c = 0.18 ns ✓).  That is precisely why the
+reviewer insisted the raw value is the pass/fail quantity: the diagnostic would
+have "passed" a cell the gate says fails.
+
+### What is NOT done (and what M4b should be)
+
+1. **The near-horizon interpolation** — the fix is a variable that removes the
+   1/cos θ pole (interpolate in the path length, or in √(90°−θ)), or an analytic
+   uniform (Airy-type) treatment of the θ → 90° layer.  With either, the existing
+   4000-node budget should be ample.
+2. **The production-model repeat** (Step 5) and its **fixed-endpoint** comparison.
+3. **The direction-residual gate table** — the direction is computed and stored
+   (4–1500 µrad depending on the cell) but the M5-shaped table is not written yet.
+
+Nothing in `Plan.md` §4 was relaxed: the gate stands, the table fails it above
+~89°, and that is reported here rather than hidden.

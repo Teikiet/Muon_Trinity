@@ -51,14 +51,12 @@ def model_label_from_meta(metas):
     return ""
 
 
-def load_model(out_root, kind, allow_partial=False):
+def load_model(out_root, kind, allow_partial=False, tag=""):
     """Concatenate every task of one model into (columns dict, meta list)."""
-    files = sorted((Path(out_root) / "control" / kind).glob("theta_*.npz"))
+    sub = "control" if not tag else f"control_{tag}"
+    files = sorted((Path(out_root) / sub / kind).glob("theta_*.npz"))
     if not files:
-        raise SystemExit(f"no tasks under {out_root}/control/{kind}")
-    if len(files) != N_THETA and not allow_partial:
-        raise SystemExit(f"partial set for {kind}: {len(files)} of {N_THETA} "
-                         f"tasks (use --allow-partial to summarise anyway)")
+        raise SystemExit(f"no tasks under {out_root}/{sub}/{kind}")
     cols, metas, runtimes = None, [], []
     for f in files:
         z = np.load(f, allow_pickle=False)
@@ -78,38 +76,63 @@ def load_model(out_root, kind, allow_partial=False):
     return out, metas, runtimes, [f.name for f in files]
 
 
-def check_completeness(cols, kind):
-    """Exactly 100 000 (theta, phi, h) rows, each with a status; counts sum."""
+def thetas_present(cols):
+    """The theta nodes actually in the set, in config order."""
+    have = {round(float(t), 6) for t in cols["theta"]}
+    return [t for t in theta_nodes() if round(t, 6) in have]
+
+
+def check_completeness(cols, kind, thetas=None):
+    """Every (theta, phi, h) row present with a status; counts sum to the total.
+
+    Works for the full M3 set (100 theta, 100 000 rows) and for a tagged subset
+    (M4's tight 85-92 deg band, 41 theta, 41 000 rows): the expected row count is
+    derived from the thetas actually present, and the missing-key test runs
+    against the full cross product of those thetas.
+    """
     n = cols["theta"].size
     keys = set(zip(np.round(cols["theta"], 6).tolist(),
                    np.round(cols["phi"], 6).tolist(),
                    np.round(cols["h"], 6).tolist()))
     statuses = set(cols["status"].tolist())
     counts = {s: int((cols["status"] == s).sum()) for s in STATUSES}
+    if thetas is None:
+        thetas = thetas_present(cols)
+    expected = len(thetas) * N_PHI * N_H
     lines = [
-        f"[{kind}] rows: {n}  (expected {N_ROWS})  unique (theta,phi,h): {len(keys)}",
+        f"[{kind}] rows: {n}  (expected {expected} = {len(thetas)} theta x "
+        f"{N_PHI} phi x {N_H} h)  unique (theta,phi,h): {len(keys)}",
         f"[{kind}] statuses present: {sorted(statuses)}",
         f"[{kind}] valid {counts['valid']} + ground-blocked "
         f"{counts['ground-blocked']} + failed {counts['failed']} = "
         f"{sum(counts.values())}",
     ]
-    ok = (n == N_ROWS and len(keys) == N_ROWS and sum(counts.values()) == N_ROWS
+    ok = (n == expected and len(keys) == n and sum(counts.values()) == n
           and statuses <= set(STATUSES))
-    if n == N_ROWS:
+    if n == expected:
         want = {(round(t, 6), round(p, 6), round(h, 6))
-                for t in theta_nodes() for p in phi_nodes() for h in heights()}
+                for t in thetas for p in phi_nodes() for h in heights()}
         missing = len(want - keys)
-        lines.append(f"[{kind}] missing (theta,phi,h) of the full 100x100x10 grid: "
-                     f"{missing}")
+        lines.append(f"[{kind}] missing (theta,phi,h) of the full grid: {missing}")
         ok = ok and missing == 0
     lines.append(f"[{kind}] COMPLETENESS: {'PASS' if ok else 'FAIL'}")
     return ok, counts, lines
 
 
-def summary_rows(cols, kind, label, runtimes, files):
+def taskinfo_from_files(files, runtimes):
+    """{rounded theta: {'runtime_s':…, 'task':…}} from the task file names."""
+    thetas = theta_nodes()
+    info = {}
+    for name, rt in zip(files, runtimes):
+        idx = int(name.split("_")[1].split(".")[0])
+        info[round(thetas[idx], 6)] = dict(runtime_s=rt, task=name)
+    return info
+
+
+def summary_rows(cols, kind, label, taskinfo):
     """One row per theta: counts, perigee, smallest height-perigee gap, medians."""
     rows = []
-    for i, theta in enumerate(theta_nodes()):
+    for theta in thetas_present(cols):
         sel = np.round(cols["theta"], 6) == round(theta, 6)
         sub = {k: v[sel] for k, v in cols.items()}
         n = sub["theta"].size
@@ -121,6 +144,7 @@ def summary_rows(cols, kind, label, runtimes, files):
         gap = (float(np.min(hs - rt)) if (valid.any() and rt_is_perigee)
                else float("nan"))
         med = (lambda a: float(np.median(a)) if a.size else float("nan"))
+        info = taskinfo.get(round(theta, 6), {})
         rows.append(dict(
             model=kind, theta_deg=theta, n_rows=n,
             valid=counts["valid"], ground_blocked=counts["ground-blocked"],
@@ -128,15 +152,15 @@ def summary_rows(cols, kind, label, runtimes, files):
             min_height_minus_perigee_m=gap,
             median_L_m=med(sub["L"][valid]), median_t_ns=med(sub["t_ns"][valid]),
             median_tau=med(sub["tau"][valid]),
-            runtime_s=(runtimes[i] if i < len(runtimes) else float("nan")),
-            task=files[i] if i < len(files) else ""))
+            runtime_s=info.get("runtime_s", float("nan")),
+            task=info.get("task", "")))
     return rows
 
 
 def flatness_rows(cols, kind):
     """Spread across phi of rho, L, t, tau for every (theta, h)."""
     rows = []
-    for theta in theta_nodes():
+    for theta in thetas_present(cols):
         for h in heights():
             sel = ((np.round(cols["theta"], 6) == round(theta, 6))
                    & (np.round(cols["h"], 6) == round(h, 6)))
@@ -172,7 +196,7 @@ def flatness_rows(cols, kind):
 def bands_rows(cols, kind):
     """Per (theta, h): median/min/max over phi - what M4 compares the table to."""
     rows = []
-    for theta in theta_nodes():
+    for theta in thetas_present(cols):
         for h in heights():
             sel = ((np.round(cols["theta"], 6) == round(theta, 6))
                    & (np.round(cols["h"], 6) == round(h, 6))
@@ -215,6 +239,10 @@ def main(argv=None):
     ap.add_argument("--model", choices=list(MODELS) + ["both"], default="both")
     ap.add_argument("--out-root", default=None)
     ap.add_argument("--allow-partial", action="store_true")
+    ap.add_argument("--tag", default="",
+                    help="read control_<tag>/ instead of control/ (M4)")
+    ap.add_argument("--prefix", default="M3",
+                    help="output file prefix, e.g. M4_tight (default M3)")
     args = ap.parse_args(argv)
     out_root = args.out_root or OUT_ROOT
     kinds = list(MODELS) if args.model == "both" else [args.model]
@@ -224,13 +252,15 @@ def main(argv=None):
     flat_verdicts = {}
     all_ok = True
     for kind in kinds:
-        cols, metas, runtimes, files = load_model(out_root, kind, args.allow_partial)
+        cols, metas, runtimes, files = load_model(out_root, kind,
+                                                  args.allow_partial, args.tag)
         ok, counts, lines = check_completeness(cols, kind)
         all_ok = all_ok and ok
         check_lines += lines
         label = model_label_from_meta(metas)
         labels[kind] = label
-        summaries += summary_rows(cols, kind, label, runtimes, files)
+        summaries += summary_rows(cols, kind, label,
+                                  taskinfo_from_files(files, runtimes))
         f = flatness_rows(cols, kind)
         flats += f
         bands += bands_rows(cols, kind)
@@ -292,7 +322,7 @@ def main(argv=None):
     res = ROOT / "results"
     res.mkdir(parents=True, exist_ok=True)
     stamp = [f"model {k}: {v}" for k, v in sorted(labels.items())]
-    write_csv(res / "M3_control_summary.csv",
+    write_csv(res / f"{args.prefix}_control_summary.csv",
               ["model", "theta_deg", "n_rows", "valid", "ground_blocked", "failed",
                "r_t_asl_m", "r_t_is_perigee", "min_height_minus_perigee_m",
                "median_L_m", "median_t_ns", "median_tau", "runtime_s", "task"],
@@ -304,14 +334,14 @@ def main(argv=None):
                "min_height_minus_perigee is nan for theta <= 90 deg)",
                f"ground_asl_m {GROUND_ASL_M}, observer_asl_m {OBSERVER_ASL_M}, "
                f"earth_radius_m {EARTH_RADIUS_M}"])
-    write_csv(res / "M3_control_bands.csv",
+    write_csv(res / f"{args.prefix}_control_bands.csv",
               ["model", "theta_deg", "h_asl_m", "n_phi", "rho_median_m",
                "rho_min_m", "rho_max_m", "L_median_m", "L_min_m", "L_max_m",
                "t_median_ns", "t_min_ns", "t_max_ns", "tau_median", "tau_min",
                "tau_max"], bands,
               stamp + ["M3 control bands over the 100 azimuths (valid rows only); "
                        "what M4 compares the table against"])
-    write_csv(res / "M3_azimuth_flatness.csv",
+    write_csv(res / f"{args.prefix}_azimuth_flatness.csv",
               ["model", "theta_deg", "h_asl_m", "n_phi", "n_valid", "spread_rho_m",
                "rel_rho", "spread_L_m", "rel_L", "spread_t_ps", "rel_t",
                "spread_tau", "rel_tau", "spread_p_m"], flats,
@@ -322,7 +352,7 @@ def main(argv=None):
         f"{k} {'PASS' if v else 'FAIL (expected for production - see the note)'}"
         for k, v in sorted(flat_verdicts.items())))
     text = "\n".join(check_lines) + "\n"
-    (res / "M3_checks.txt").write_text(text)
+    (res / f"{args.prefix}_checks.txt").write_text(text)
     print(text)
     return 0 if all_ok else 1
 

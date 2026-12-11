@@ -101,7 +101,7 @@ dense there, and M3's deliverable is the valid / ground-blocked count against θ
 | metric | definition | target | milestone |
 |---|---|---|---|
 | position | \|Δρ\| = \|E_table − E_control\| at the **same (θ, φ, h)** | **≤ 1 cm for every θ ∈ [0°, 92°]** — no relaxed band (the control's own position error is 1e-4 m, so this measures the table); per-θ residuals reported, 85°–92° broken out separately | M4 |
-| **time (table)** | Δt = t_table − t_control at the same (θ, φ, h), **reported both raw and with the `n·Δρ_∥/c` term removed** (a 1 cm position error contributes ≤ 33 ps) | **< 0.1 ns** for every θ ∈ [0°, 92°]; 85°–92° reported separately with the *same* limit | M4 |
+| **time (table)** | Δt = t_table − t_control at the same (θ, φ, h), **reported both raw and with the `n·Δρ_∥/c` term removed** (a 1 cm position error contributes ≤ 33 ps) | **< 0.1 ns** for every θ ∈ [0°, 92°], **on the RAW value** — the `n·Δρ_∥/c`-removed number is a diagnostic only and can never pass a cell; 85°–92° reported separately with the *same* limit | M4 |
 | direction | angle between `u_req` and the control direction | < 1 µrad | M5 |
 | **time (tracer)** | Δt vs the C++ reference | **< 0.01 ns** (identity test, not the table) | **M2** |
 | **time (model)** | Δt between two *models* at **fixed endpoints** (Fermat projection `n û·Δx/c`, or `∫Δn ds/c`) | report only — and the raw same-(θ,h) Δt must **never** be quoted as a timing error: it is geometry (`n·û·Δx/c`).  Measured 13–38 ps for production-vs-primary, against a raw 182–207 ns | **M3b** |
@@ -111,6 +111,13 @@ dense there, and M3's deliverable is the valid / ground-blocked count against θ
 | Newton | iterations, failures | ≤ 20, 0 failures | M5 |
 | Jacobian | `|δ_pred − δ_exact| / |δ_exact|` near ρ ≈ R_ap | < 1 % | M5 |
 | speed | µs/lookup vs µs/exact trace | report only | M6 |
+
+**Pass/fail uses the raw |Δt| < 0.1 ns.  The value with n·Δρ∥/c removed is a
+diagnostic only and cannot be used to pass a cell.**
+
+The position gate is likewise on the raw \|Δρ\|: no band is relaxed for 85°–92°,
+and a cell that fails is reported with its numbers, never dropped from the
+denominator.
 
 ## 5. CHPC / Slurm
 
@@ -155,7 +162,8 @@ a preempted guest job can be resubmitted without redoing work.  Large products
 | **M3b** | fixed-endpoint comparison (`scripts/m3b_fixed_endpoints.py`): Fermat projection + `∫Δn ds/c` along the primary ray, direction offset from the optical invariant | the raw same-θ Δt is geometry, not a delay | **DONE — the raw 182–207 ns is 99.97 % `n·û·Δx/c`; at fixed endpoints **13–38 ps** (two independent methods agreeing to 0.175 ps worst), 5000× smaller and consistent with M1's 10–30 ps; direction offset **4.85–7.56 µrad** (arrival), not the 0.43–0.54 mrad a two-point comparison suggests** |
 | **M2c** | **PENDING — separate task, do NOT start before M3:** fix the C++ (`corsika/`) — spline `h²/3` + a continuous (non-stepped) derivative, one commit, then re-run the 20-ray comparison; expected ≈1 cm / 0.01 ns at 90.5° | the M2b comparison, re-run against the fixed C++ | pending |
 | **M3** | 10⁵ control pairs on CHPC (one θ per task, 100 φ × 10 h), completeness + azimuth-flatness checks, per-θ and per-(θ,h) tables, secondary-model controls | θ>90° perigee handling; metrics flat in φ | **DONE — exactly 100 000 (θ,φ,h) rows per model, `97 000 valid + 3 000 ground-blocked + 0 failed`; primary azimuth spreads at the tolerance floor (ρ 9.2e-5 m, L 1.5e-4 m, t 0.51 ps, τ 1.5e-3, p 2.8e-9 m) = PASS; production FAILS the same check at 3.2e-2 m / 107 ps (the kink, M2b again); 2.6 s median per task, no C++ port needed** |
-| **M4** | `tbr/backward_table.py` — the table on the **primary** model with the `√(r−r_t)` perigee substitution + Ground lookup; 500/1000/2000/4000 nodes; compared against **both** control sets at the same (θ,φ,h) | §4 targets, per θ; 85°–92° reported separately; zero refusals; memory and build time reported | |
+| **M4** | `tbr/backward_table.py` — the table on the **primary** model with the `√(r−r_t)` perigee substitution + Ground lookup; 500/1000/2000/4000 nodes; compared against **both** control sets at the same (θ,φ,h) | §4 targets, per θ; 85°–92° reported separately; zero refusals; memory and build time reported | **PARTIAL (M4a) — the Step-1 tight control is DONE (41 000 rows, `38 000 + 3 000 + 0`, τ spread 2.7e-5 abs / 3.0e-11 rel at τ = 26.7); the table is built with the quadrature exact to 1e-9 at its nodes and ZERO refusals/false accepts, but the p-interpolation near native θ = 90° converges as Δp^−0.9 (the 1/cos θ boundary layer) and misses the gate by 5.4× / 1.8× in the 91.4–91.62° band, more above.  See Result.md M4a for the failures and the fix** |
+| **M4b** | **PENDING:** the near-horizon interpolation (a pole-removing variable or an Airy-type layer), then the production repeat + fixed endpoints + the direction table | the full §4 gate on both models | pending |
 | **M5** | Telescope inversion + Jacobian, several pointings | Newton ≤20 iters, 0 failures; `|δ_pred−δ_meas|/|δ_meas| < 1 %` | |
 | **M6** | node convergence, timings, `results/REPORT.md` | production grid chosen; C++ port yes/no (the C++ fix of M2c is presumed in) | |
 

@@ -26,6 +26,18 @@ if [[ "${1:-}" == "--local" ]]; then
   exit 0
 fi
 
+# --tight: the M4 grazing band, tighter tolerances, into control_TIGHT/ (the M3
+# outputs are untouched because the tag is part of the path, so the skip-if-exists
+# rule still protects a preempted job).
+if [[ "${1:-}" == "--tight" ]]; then
+  MODEL="${2:-primary}"
+  jid=$(sbatch --parsable --array=0-99 "$HERE/control_array.sbatch" \
+        "$MODEL" TIGHT 1e-6 1e-5 85 92)
+  echo "tight control array  model=$MODEL  tag=TIGHT  jobid=$jid"
+  echo "merge:  python3 scripts/merge_results.py --model $MODEL --tag TIGHT --prefix M4_tight"
+  exit 0
+fi
+
 if [[ -n "${1:-}" ]]; then
   MODELS=("$1")
 fi

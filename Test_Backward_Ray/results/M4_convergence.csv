@@ -1,0 +1,6 @@
+# M4 node-count convergence; gates: |drho| <= 1 cm, RAW |dt| < 0.1 ns, tau ratio 0.99-1.01
+model,nodes,n_p,n_v,build_s,memory_kb,d_rho_max_m,d_rho_max_85_92_m,dt_max_ns,dt_max_85_92_ns,tau_ratio_max_err,n_theta_pass,n_theta,misclass
+primary,510,51,10,5.65365,33.0703,15075.8,15075.8,49359.6,49359.6,0.0519972,6,41,0
+primary,1010,101,10,11.3416,65.4922,8584.9,8584.9,28109.5,28109.5,0.0345942,10,41,0
+primary,2010,201,10,22.8417,130.336,4621.17,4621.17,15132.4,15132.4,0.0210897,8,41,0
+primary,4010,401,10,45.1866,260.023,2270.87,2270.87,7436.5,7436.5,0.0110858,9,41,0

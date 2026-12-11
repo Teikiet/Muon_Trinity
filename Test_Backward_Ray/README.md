@@ -40,7 +40,27 @@ slurm/submit_all.sh                              # the 2 x 100-task arrays + mer
 slurm/submit_all.sh --local 16                   # same, without Slurm
 python3 scripts/merge_results.py --model both    # tables + completeness/flatness
 python3 scripts/m3b_fixed_endpoints.py           # fixed-endpoint comparison (~10 min)
+python3 scripts/gen_control.py --model primary --tag TIGHT --atol-tau 1e-6 \
+        --tol-radius 1e-5 --theta-range 85 92 --task 96     # M4 tight band
+slurm/submit_all.sh --tight                      # the same, as a Slurm array
+python3 scripts/m4_table.py --model primary --nodes 4000 --convergence
 ```
+
+## The backward table (M4, partial — see Result.md M4a)
+
+`tbr/backward_table.py` builds the table on the `√(r−r_t)` regularisation
+(`B(v) = (q(r_t+v²)² − p²)/v²`, the C++'s own substitution), stores the exact
+quadrature from the observer to each production height for the *direct*
+(`θ < 90°`) and *grazing* (`θ > 90°`) combinations, and decides validity
+analytically (`θ < 90°`, or the perigee above the ground → the refracted horizon
+at 91.602°).  `scripts/m4_table.py` compares it against the control at the same
+(θ, φ, h) and writes the per-θ, per-cell, band and convergence CSVs.
+
+**Status:** the quadrature is exact to ~1e-9 at the table's own nodes and the
+validity rule has zero refusals and zero false accepts, but the interpolation
+across p near native θ = 90° converges only as Δp^−0.9 (the 1/cos θ boundary
+layer), so the 1 cm / 0.1 ns gate is missed above ~89°.  Do not use it as a
+table yet.
 
 Environment overrides: `TBR_ATM`, `TBR_ABS`, `TBR_DUMP`, `TBR_BIN`, `TBR_OUT`.
 

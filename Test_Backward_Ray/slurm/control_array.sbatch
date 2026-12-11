@@ -26,11 +26,21 @@ set -euo pipefail
 
 MODEL=${1:-primary}
 TASK_ID=${SLURM_ARRAY_TASK_ID:?SLURM_ARRAY_TASK_ID is required - submit with --array=0-99}
+TAG=${2:-}
+ATOL_TAU=${3:-1e-3}
+TOL_RADIUS=${4:-1e-4}
+THETA_LO=${5:-}
+THETA_HI=${6:-}
 BASE_DIR=/uufs/chpc.utah.edu/common/home/u1520754/Muon_Trinity/Test_Backward_Ray
 
 mkdir -p /scratch/general/vast/u1520754/log
 cd "$BASE_DIR"
 
-echo "host $(hostname)  model $MODEL  task $TASK_ID  $(date -Is)"
-python3 scripts/gen_control.py --model "$MODEL" --task "$TASK_ID"
+ARGS=(--model "$MODEL" --task "$TASK_ID" --atol-tau "$ATOL_TAU"
+      --tol-radius "$TOL_RADIUS")
+[[ -n "$TAG" ]] && ARGS+=(--tag "$TAG")
+[[ -n "$THETA_LO" && -n "$THETA_HI" ]] && ARGS+=(--theta-range "$THETA_LO" "$THETA_HI")
+
+echo "host $(hostname)  model $MODEL  tag '${TAG:-none}'  task $TASK_ID  $(date -Is)"
+python3 scripts/gen_control.py "${ARGS[@]}"
 echo "done $(date -Is)"

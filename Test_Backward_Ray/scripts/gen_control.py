@@ -71,15 +71,18 @@ def heights():
     return read_grid("heights.txt")
 
 
-def out_path(out_root, kind, task):
-    return Path(out_root) / "control" / kind / f"theta_{task:03d}.npz"
+def out_path(out_root, kind, task, tag=""):
+    sub = "control" if not tag else f"control_{tag}"
+    return Path(out_root) / sub / kind / f"theta_{task:03d}.npz"
 
 
-def build_meta(kind, label, task, theta, n_phi, hs, counts, wall_s, statuses):
+def build_meta(kind, label, task, theta, n_phi, hs, counts, wall_s, statuses,
+               tag="", atol_tau=1e-3, tol_radius_m=1e-4):
     return "\n".join([
         "Test_Backward_Ray M3 control set - backward ray table control pairs",
         f"model          : {kind}",
         f"model_label    : {label}",
+        f"tag            : {tag or '(M3 default)'}",
         f"task           : {task}   (one zenith angle; array 0-99)",
         f"theta_deg      : {theta:.9f}",
         f"phi_nodes      : {n_phi}  (0..180 deg, config/phi.txt)",
@@ -94,28 +97,36 @@ def build_meta(kind, label, task, theta, n_phi, hs, counts, wall_s, statuses):
         f"earth_radius_m : {EARTH_RADIUS_M}",
         f"wavelength_nm  : {WAVELENGTH_NM}   dispersion: off (f_phase = f_group = 1)",
         f"atmosphere     : {ABS_FILE.name} extinction on (tau is a path integral)",
+        f"atol_tau       : {atol_tau:g}",
+        f"tol_radius_m   : {tol_radius_m:g}",
         f"runtime_s      : {wall_s:.3f}",
         f"generated_by   : scripts/gen_control.py  (python RK4 control tracer)",
     ])
 
 
-def generate(kind, task, out_root, overwrite=False, extinction=None):
+def generate(kind, task, out_root, overwrite=False, extinction=None, tag="",
+             atol_tau=1e-3, tol_radius_m=1e-4, theta_range=None):
     thetas, phis, hs = theta_nodes(), phi_nodes(), heights()
     if not 0 <= task < len(thetas):
         raise SystemExit(f"--task must be in [0, {len(thetas) - 1}]")
     theta = thetas[task]
-    path = out_path(out_root, kind, task)
+    if theta_range and not (theta_range[0] <= theta <= theta_range[1]):
+        print(f"[{kind} task {task}] theta={theta:.4f} outside --theta-range "
+              f"{theta_range} - nothing to do")
+        return 0
+    path = out_path(out_root, kind, task, tag)
     if path.exists() and not overwrite:
         print(f"[{kind} task {task}] {path} exists - nothing to do")
         return 0
 
     ex = extinction if extinction is not None else Extinction.from_file(ABS_FILE)
     model = make_model(kind, ex, WAVELENGTH_NM)
-    tracer = ExactTracer(model)
+    tracer = ExactTracer(model, atol_tau=atol_tau)
     t0 = time.time()
     rows, statuses = [], []
     for phi in phis:
-        r = tracer.trace_backward(theta, phi, h_targets=hs)
+        r = tracer.trace_backward(theta, phi, h_targets=hs,
+                                  tol_radius_m=tol_radius_m)
         statuses.append(r.status)
         for h in hs:
             c = r.crossing(h)
@@ -135,7 +146,8 @@ def generate(kind, task, out_root, overwrite=False, extinction=None):
          "ux", "uy", "uz", "L", "Lopt", "tau"))}
     counts = [row[2] for row in rows]
     meta = build_meta(kind, model_label(model), task, theta, len(phis), hs,
-                      counts, wall_s, ",".join(sorted(set(statuses))))
+                      counts, wall_s, ",".join(sorted(set(statuses))),
+                      tag=tag, atol_tau=atol_tau, tol_radius_m=tol_radius_m)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(path, meta=np.array(meta), runtime_s=np.array(wall_s),
                         **arr)
@@ -156,16 +168,29 @@ def main(argv=None):
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--list-tasks", action="store_true",
                     help="print task -> theta and exit")
+    ap.add_argument("--tag", default="",
+                    help="output tag: control_<tag>/ instead of control/ (M4)")
+    ap.add_argument("--atol-tau", type=float, default=1e-3,
+                    help="tracer tolerance for tau (M3 shipped 1e-3)")
+    ap.add_argument("--tol-radius", type=float, default=1e-4,
+                    help="radius-crossing tolerance [m] (M3 shipped 1e-4)")
+    ap.add_argument("--theta-range", type=float, nargs=2, default=None,
+                    metavar=("LO", "HI"),
+                    help="only generate tasks with LO <= theta <= HI")
     args = ap.parse_args(argv)
 
     if args.list_tasks:
         for i, th in enumerate(theta_nodes()):
+            if args.theta_range and not (args.theta_range[0] <= th
+                                         <= args.theta_range[1]):
+                continue
             print(f"{i}\t{th:.9f}")
         return 0
     if args.task is None:
         ap.error("--task is required (or use --list-tasks)")
-    return generate(args.model, args.task,
-                    args.out_root or OUT_ROOT, args.overwrite)
+    return generate(args.model, args.task, args.out_root or OUT_ROOT,
+                    args.overwrite, tag=args.tag, atol_tau=args.atol_tau,
+                    tol_radius_m=args.tol_radius, theta_range=args.theta_range)
 
 
 if __name__ == "__main__":

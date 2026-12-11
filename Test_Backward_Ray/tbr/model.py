@@ -158,11 +158,12 @@ class AtmosphereModel:
         self.n_nodes = len(self.alt_km)
 
     # ---- the model ------------------------------------------------------------
-    def S_and_dS(self, h_asl_m):
-        """(S, dS/dh) at height above sea level [m]; dS/dh in 1/m, no policy.
+    def S_dS_d2S(self, h_asl_m):
+        """(S, dS/dh [1/m], d²S/dh² [1/m²]) at height above sea level, no policy.
 
-        S = A y1 + B y2 + ((A^3-A) c1 + (B^3-B) c2) h^2/3
-        S' = (y2-y1)/h + h/3 * (-(3A^2-1) c1 + (3B^2-1) c2)
+        S   = A y1 + B y2 + ((A^3-A) c1 + (B^3-B) c2) h^2/3
+        S'  = (y2-y1)/h + h/3 * (-(3A^2-1) c1 + (3B^2-1) c2)
+        S'' = 2 (A c1 + B c2)                      (per km^2, so /1e6 per m^2)
         """
         x = h_asl_m * 1.0e-3
         i2 = bisect.bisect_right(self.alt_km, x)
@@ -186,17 +187,31 @@ class AtmosphereModel:
         dS_km = ((y2 - y1) / hw
                  + hw / SPLINE_DENOMINATOR * (-(3.0 * A * A - 1.0) * c1
                                               + (3.0 * B * B - 1.0) * c2))
-        return S, dS_km * 1.0e-3
+        d2S_km2 = 2.0 * (A * c1 + B * c2)
+        return S, dS_km * 1.0e-3, d2S_km2 * 1.0e-6
+
+    def S_and_dS(self, h_asl_m):
+        """(S, dS/dh [1/m]) at height above sea level, no policy."""
+        S, dS, _ = self.S_dS_d2S(h_asl_m)
+        return S, dS
+
+    def N_and_derivs(self, h_asl_m):
+        """(N, dN/dh, d²N/dh²) with the above-grid policy.
+
+        N = e^S  =>  N' = N S',  N'' = N (S'' + S'^2).
+        """
+        if h_asl_m <= 0.0:
+            return self.N0, 0.0, 0.0
+        if h_asl_m >= self.top:
+            return 0.0, 0.0, 0.0
+        S, dS, d2S = self.S_dS_d2S(h_asl_m)
+        N = math.exp(S)
+        return N, N * dS, N * (d2S + dS * dS)
 
     def N_and_dNdh(self, h_asl_m):
         """(N, dN/dh) at height above sea level, with the above-grid policy."""
-        if h_asl_m <= 0.0:
-            return self.N0, 0.0
-        if h_asl_m >= self.top:
-            return 0.0, 0.0
-        S, dS = self.S_and_dS(h_asl_m)
-        N = math.exp(S)
-        return N, N * dS
+        N, dN, _ = self.N_and_derivs(h_asl_m)
+        return N, dN
 
     # ---- the AtmFast surface ---------------------------------------------------
     def n_of(self, h_asl_m):

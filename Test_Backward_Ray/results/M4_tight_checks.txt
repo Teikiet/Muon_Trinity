@@ -1,0 +1,19 @@
+[primary] rows: 41000  (expected 41000 = 41 theta x 100 phi x 10 h)  unique (theta,phi,h): 41000
+[primary] statuses present: ['ground-blocked', 'valid']
+[primary] valid 38000 + ground-blocked 3000 + failed 0 = 41000
+[primary] missing (theta,phi,h) of the full grid: 0
+[primary] COMPLETENESS: PASS
+[primary] model: primary [spline denom=3.0, analytic dN/dh, 50 file nodes]
+[primary] tasks: 41, runtime per task min 3.40 s / median 4.99 s / max 9.48 s, sum 213.6 s
+[primary] theta with ground-blocked rows: 3 (91.650..92.000 deg)
+[primary] failed rows total: 0
+[primary] azimuth flatness, largest spread over all (theta, h), against the tolerance floor:
+[primary]   spread_rho_m   1.853e-06 m (floor 0.0002) ok
+[primary]   spread_L_m     9.664e-06 m (floor 0.0002) ok
+[primary]   spread_t_ps    3.224e-02 ps (floor 0.667128) ok
+[primary]   spread_tau     2.690e-05  (floor 0.002) ok
+[primary]   spread_p_m     2.794e-09 m (floor 1e-08) ok
+[primary]   rel_rho 2.855e-13  rel_L 6.447e-11  rel_t 6.447e-11  rel_tau 8.037e-06
+[primary]   verdict: PASS - every spread is at or below the tracer's own tolerance floor, i.e. numerical noise; the atmosphere has no phi dependence
+OVERALL COMPLETENESS: PASS
+OVERALL azimuth flatness: primary PASS
