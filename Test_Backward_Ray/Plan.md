@@ -228,3 +228,13 @@ For the planned downward branch, use the source height to select the branch:
 the observer uses upward and one below uses downward; beyond θ_c only downward
 is eligible. Ground is the sea-level sphere. This selection is not implemented
 yet, and interpolation between heights must be tested before claiming a pass.
+
+
+### M4b-2 result
+
+The split direct/grazing upward layout is implemented. At 500 nodes per piece
+per height, the worst primary-model cell is 89.025°/3500 m, with 2.87 cm
+position error; because it remains in the review's near-90 problem region,
+the stop rule applies. The broad-angle control's loose τ tolerance also needs
+tightening before a full-gate verdict. See Result.md M4b-2. Downward and M2c
+remain pending.

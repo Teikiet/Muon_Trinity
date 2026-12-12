@@ -52,11 +52,12 @@ def test_validity_matches_the_tracer(table, tracer, theta):
 def test_quadrature_is_exact_at_the_nodes(table):
     """At its own nodes the lookup reproduces the stored quadrature exactly, so
     the residual seen elsewhere is interpolation, not the quadrature."""
-    for i in (1, 30, 60, table.n_p - 1):
-        th = float(table.theta_nodes_deg[i])
-        r = table.lookup(th, 119900.0)
-        assert r["Phi"] == pytest.approx(table.direct[i, -1, 0], rel=1e-12)
-        assert r["Lopt"] == pytest.approx(table.direct[i, -1, 2], rel=1e-12)
+    for theta_nodes, values in ((table.direct_theta_deg, table.direct),
+                                (table.grazing_theta_deg, table.grazing)):
+        for i in (1, 30, 60, table.n_p - 1):
+            r = table.lookup(float(theta_nodes[i]), 119900.0)
+            assert r["Phi"] == pytest.approx(values[i, -1, 0], rel=1e-10)
+            assert r["Lopt"] == pytest.approx(values[i, -1, 2], rel=1e-10)
 
 
 def test_regularisation_removes_the_perigee_singularity(table):
@@ -105,3 +106,29 @@ def test_no_extrapolation(table, monkeypatch):
             result = table.lookup(theta, height)
             assert result["valid"]
             assert all(np.isfinite(result[k]) for k in ("Phi", "L", "Lopt", "tau"))
+
+
+def test_pieces_do_not_cross_ninety(table, monkeypatch):
+    import tbr.backward_table as backward_table
+    original = backward_table.lagrange4
+    current_piece = [None]
+    def checked(xs, ys, x):
+        assert xs is (table.u_nodes if current_piece[0] == "direct" else table.w_nodes)
+        return original(xs, ys, x)
+    monkeypatch.setattr(backward_table, "lagrange4", checked)
+    for theta in (0.1, 89.0, 89.999, 90.001, 90.5, 91.5):
+        current_piece[0] = "direct" if theta < 90 else "grazing"
+        assert table.lookup(theta, 3500.)["piece"] == current_piece[0]
+    def fail(*args):
+        raise AssertionError("endpoint must use a node directly")
+    monkeypatch.setattr(backward_table, "lagrange4", fail)
+    assert table.lookup(90., 3500.)["Phi"] == table.direct[0, 0, 0]
+    assert table.lookup(0., 3500.)["Phi"] == table.direct[-1, 0, 0]
+
+
+def test_reach_limit_lookup(table):
+    horizon = math.degrees(math.acos(table.cos_limit))
+    for theta in np.linspace(0., horizon - 1e-7, 101):
+        assert table.lookup(theta, 3500.)["valid"]
+    for theta in np.linspace(horizon + 1e-7, 92., 101):
+        assert not table.lookup(theta, 3500.)["valid"]

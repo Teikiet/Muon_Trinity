@@ -1,8 +1,9 @@
 """Experimental upward backward-ray table (M4b).
 
 Radial quadrature uses v = sqrt(r - r_t) to regularise the perigee.
-The interpolation coordinate is w = sqrt(cos(theta) - cos(theta_limit)),
-with endpoint-inclusive Chebyshev nodes and four-point Lagrange interpolation.
+Direct rays use Chebyshev nodes in cos(theta); grazing rays use Chebyshev
+nodes in sqrt(cos(theta) - cos(theta_limit)). The pieces meet at 90 degrees
+and use separate four-point Lagrange stencils.
 Queries beyond the ground-reach limit or the node range are refused. Source
 heights must be table heights above the observer; the downward branch and
 interpolation between heights are not implemented. The gate is not yet met.
@@ -278,38 +279,41 @@ class BackwardTable:
         # The primary model supplies the ground-reach limit. q is monotone,
         # so the invariant gives the same tight root without iterative angle search.
         self.cos_limit = -math.sqrt(max(0.0, 1.0 - (self.q_ground / self.q_obs)**2))
-        w_max = math.sqrt(1.0 - self.cos_limit)
         k = np.arange(self.n_p)
-        self.w_nodes = w_max * (1.0 - np.cos(np.pi * k / (self.n_p - 1))) / 2.0
-        cos_nodes = np.clip(self.cos_limit + self.w_nodes**2, -1.0, 1.0)
-        self.theta_nodes_deg = np.degrees(np.arccos(cos_nodes))
-        self.theta_native_deg = np.minimum(self.theta_nodes_deg, 180.0 - self.theta_nodes_deg)
-        self.p_nodes = self.q_obs * np.sin(np.radians(self.theta_nodes_deg))
-        self.r_t_nodes = np.array([self.turning_radius(p) for p in self.p_nodes])
+        edge = (1.0 - np.cos(np.pi * k / (self.n_p - 1))) / 2.0
+        self.u_nodes = edge
+        self.w_nodes = math.sqrt(-self.cos_limit) * edge
+        self.direct_theta_deg = np.degrees(np.arccos(self.u_nodes))
+        self.grazing_theta_deg = np.degrees(np.arccos(
+            np.clip(self.cos_limit + self.w_nodes**2, -1.0, 1.0)))
+        self.grazing_theta_deg[-1] = 90.0
         self.build_time_s = time.time() - t0
 
     def _build_values(self):
         import time
         t0 = time.time()
-        self.direct = np.zeros((self.n_p, self.n_h, 4))
-        self.grazing = np.zeros((self.n_p, self.n_h, 4))
-        self.values = np.zeros((self.n_p, self.n_h, 4))
-        for i, theta in enumerate(self.theta_nodes_deg):
-            p = self.p_nodes[i]
-            for j, h in enumerate(self.heights):
-                direct, grazing = self.quadrature(p, EARTH_RADIUS_M + h)
-                value = grazing if theta > 90.0 else direct
-                self.values[i, j] = value
-        self.direct = self.values
-        self.grazing = self.values
+        self.direct = np.empty((self.n_p, self.n_h, 4))
+        self.grazing = np.empty((self.n_p, self.n_h, 4))
+        for piece, coords, output in (("direct", self.u_nodes, self.direct),
+                                      ("grazing", self.w_nodes, self.grazing)):
+            for i, x in enumerate(coords):
+                cos_theta = x if piece == "direct" else self.cos_limit + x*x
+                p = self.q_obs * math.sqrt(max(0.0, 1.0 - cos_theta*cos_theta))
+                if piece == "grazing" and i == 0:
+                    p = self.q_ground
+                for j, h in enumerate(self.heights):
+                    direct, grazing = self.quadrature(p, EARTH_RADIUS_M + h)
+                    output[i, j] = direct if piece == "direct" else grazing
+        # A common directly computed node at 90 degrees.
+        self.grazing[-1] = self.direct[0]
         self.build_time_s += time.time() - t0
         return self
 
     @property
     def memory_bytes(self):
-        return int(sum(a.nbytes for a in
-                       (self.values, self.w_nodes, self.p_nodes, self.r_t_nodes,
-                        self.theta_native_deg, self.theta_nodes_deg)))
+        return int(sum(a.nbytes for a in (self.direct, self.grazing, self.u_nodes,
+                                          self.w_nodes, self.direct_theta_deg,
+                                          self.grazing_theta_deg)))
 
 
     # ---- lookup -------------------------------------------------------------
@@ -339,18 +343,27 @@ class BackwardTable:
                "valid": bool(valid)}
         if not valid:
             return out
-        delta = math.cos(th) - self.cos_limit
-        if delta < 0.0:
+        if float(theta_deg) <= 90.0:
+            xs, ys, x, piece = self.u_nodes, self.direct[:, j, :], math.cos(th), "direct"
+            if float(theta_deg) == 90.0:
+                x = 0.0
+        else:
+            delta = math.cos(th) - self.cos_limit
+            if delta < 0.0:
+                out.update(status="outside-table", valid=False)
+                return out
+            xs, ys, x, piece = self.w_nodes, self.grazing[:, j, :], math.sqrt(delta), "grazing"
+        if not (xs[0] <= x <= xs[-1]):
             out.update(status="outside-table", valid=False)
             return out
-        xi = math.sqrt(delta)
-        xs = self.w_nodes
-        ys = self.values[:, j, :]
-        if not (xs[0] <= xi <= xs[-1]):
-            out.update(status="outside-table", valid=False)
-            return out
-        vals = {name: lagrange4(xs, ys[:, m], xi)
-                for m, name in enumerate(QUANTITIES)}
+        out["piece"] = piece
+        if x == xs[0]:
+            values = ys[0]
+        elif x == xs[-1]:
+            values = ys[-1]
+        else:
+            values = [lagrange4(xs, ys[:, m], x) for m in range(4)]
+        vals = dict(zip(QUANTITIES, values))
         phi = math.radians(float(phi_deg))
         rhat = np.array([1.0, 0.0, 0.0])
         t_hat = np.array([0.0, math.sin(phi), math.cos(phi)])

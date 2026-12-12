@@ -795,3 +795,49 @@ with the stop rule, the downward implementation, production repeat and M2c were
 not started. This is a partial result, not a passing milestone. The supplied
 4000-entry convergence CSV's τ field records only the upper-side error; consult
 the cell CSVs for both sides of the τ ratio.
+
+
+## M4b-2 — split upward grid (partial; stopped)
+
+The C++ dump was regenerated with `bash scripts/dump_cpp_table.sh` (12,000
+nodes and 32 probes). All four M1 identity tests pass, and the full suite is
+**96 passed** with the dump present. The former four skips are resolved.
+
+The upward table now uses separate endpoint-inclusive Chebyshev pieces: direct
+in cos θ over 0°–90°, grazing in sqrt(cos θ − cos θ_limit) over 90°–the
+primary-model ground reach limit. The 90° node is computed directly and shared;
+no interpolation stencil crosses the join. Bounds and branch selection are
+tested. The ground-contact endpoint is stored but queries at and beyond ground
+contact are refused by the existing strict validity rule.
+
+| nodes per piece per height | total entries | build (s) | memory (MB) | max position (m) | max raw time (ns) | position order | worst cell |
+|---:|---:|---:|---:|---:|---:|---:|---|
+| 250 | 5000 | 65.29 | 0.168 | 0.399039 | 1.33128 | — | 88.850°, 3500 m |
+| 500 | 10000 | 140.05 | 0.336 | 0.0286687 | 0.0956444 | 3.799 | 89.025°, 3500 m |
+
+The position error is well above the previously measured grazing tracer floor
+of 3–10 µm. The 500-node worst cell remains in the 89.0°–90.8° near-90 region
+identified by the review, so the requested stop rule was applied. The 1000
+and 2000 node runs were not completed, and no passing size is recommended.
+The two tested grids had zero refusals and zero false accepts over the control
+cells. `M4b2_worst_by_height.csv` records all heights; the 85°–92° and
+91.4°–91.62° cells are listed separately in the `M4b2_*` CSV files. At 500
+nodes per piece, the ten 91.475° cells have worst position 2.94e-5 m and
+raw time 9.69e-5 ns.
+
+At 85.175°/119900 m, the split gives 0.00655 m at 250 and 0.000552 m at
+500 nodes per piece; the previous unsplit 8000-total-entry result was
+0.000239 m. Both tested split values pass the absolute position gate, but the
+split has not demonstrated an improvement over that earlier cell.
+
+**Control limitation:** the broad-angle M3 control uses loose τ tolerances.
+Its apparent τ ratios span 0.97417–1.01249, but tighter retraces of the two
+extreme cells give quadrature/tight ratios 0.9999981 (0°, 7000 m) and
+1.0000009 (58.643°, 5000 m), respectively. The loose control therefore cannot
+judge the full τ gate; regenerate a tighter broad-angle control before claiming
+a pass. At 10.092°/119900 m, direct quadrature and a tighter trace agree to
+0.1 µm, while the 250-node table is 0.0911 m away and the 500-node table
+is 0.00564 m away.
+
+The downward branch, height interpolation, production repeat and M2c were not
+started. No `TBR-M4` passing tag was created.

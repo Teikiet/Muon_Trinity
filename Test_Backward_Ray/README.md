@@ -161,9 +161,15 @@ genuine defect in the spline evaluation.
 
 ### M4b partial status
 
-The experimental upward table uses an endpoint-inclusive Chebyshev grid in
-`sqrt(cos(theta) - cos(theta_limit))`. Its 4000-entry primary-model grazing
-trial fails the position and raw-time gates; at 8000 entries position still
-fails and the measured convergence order falls below three. It refuses lookups outside
+The earlier single-grid upward trial failed its position and time gates. Its
+layout has since been replaced by the split described below. It refuses lookups outside
 the node domain. The downward branch and interpolation between heights remain
 unimplemented; see `Result.md` for convergence, the noise floor and limitations.
+
+
+### M4b-2 partial status
+
+The upward table now has separate direct and grazing pieces joined at 90°.
+The 500-node-per-piece trial still has a 2.87 cm worst position error near
+90°, so the requested stop rule was applied. See `Result.md` for the control
+tolerance limitation and per-height results.

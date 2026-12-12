@@ -165,7 +165,7 @@ def write_csv(path, keys, rows, header=()):
 
 
 def build_table(kind, ex, n_nodes, adaptive=False):
-    n_p = int(round(n_nodes / len(heights())))
+    n_p = int(round(n_nodes / (2 * len(heights()))))
     model = make_model(kind, ex, 400.0)
     return BackwardTable(model, ex, n_p=n_p, heights=heights(),
                          adaptive=adaptive)
@@ -187,8 +187,8 @@ def run_model(kind, ex, n_nodes, tag, suffix="", adaptive=False):
                  "d_theta_urad", "tau"]
     write_csv(res / f"M4b_cells_{kind}{suffix}.csv", cell_keys, rows,
               [f"model {kind}: {model_label(table.model)}",
-               f"nodes {table.n_p * table.n_h} "
-               f"({table.n_p} p-nodes x {table.n_h} heights)",
+               f"nodes {2 * table.n_p * table.n_h} "
+               f"({table.n_p} nodes per piece x 2 pieces x {table.n_h} heights)",
                "d_rho/dt/tau compare the phi=0 control; dt is the RAW "
                "gate quantity, dt_diag has n*drho_par/c removed and is a "
                "DIAGNOSTIC only (Plan.md section 4)"])
@@ -199,7 +199,7 @@ def run_model(kind, ex, n_nodes, tag, suffix="", adaptive=False):
                   "pass_tau"]
     write_csv(res / f"M4b_per_theta_{kind}{suffix}.csv", theta_keys, agg,
               [f"model {kind}: {model_label(table.model)}",
-               f"nodes {table.n_p * table.n_h}",
+               f"nodes {2 * table.n_p * table.n_h}",
                "gates: |drho| <= 1 cm, RAW |dt| < 0.1 ns, tau ratio 0.99-1.01"])
     write_csv(res / f"M4b_band_{kind}{suffix}.csv", cell_keys, band,
               [f"model {kind}: the {BAND_LO}-{BAND_HI} deg cells, one by one "
@@ -226,7 +226,7 @@ def convergence(ex, kind, tag, counts=NODE_COUNTS):
         graze = [r for r in agg if r["theta_deg"] >= 85.0
                  and not np.isnan(r["d_rho_max_m"])]
         rows.append(dict(
-            model=kind, nodes=table.n_p * table.n_h, n_p=table.n_p,
+            model=kind, nodes=2 * table.n_p * table.n_h, n_p=table.n_p,
             n_v=table.n_h, build_s=t_build,
             memory_kb=table.memory_bytes / 1024.0,
             d_rho_max_m=max(d) if d else float("nan"),
@@ -275,8 +275,8 @@ def main(argv=None):
                      and r["pass_tau"])
         summary += [
             f"[{kind}] {model_label(table.model)}",
-            f"[{kind}] nodes {table.n_p * table.n_h} "
-            f"({table.n_p} p-nodes x {table.n_h} heights), memory "
+            f"[{kind}] nodes {2 * table.n_p * table.n_h} "
+            f"({table.n_p} nodes per piece x 2 pieces x {table.n_h} heights), memory "
             f"{table.memory_bytes/1024:.1f} kB, build {t_build:.1f} s",
             f"[{kind}] ALL theta: |drho| max {max(d):.3e} m, |dt| RAW max "
             f"{max(dt):.3e} ns, |tau ratio - 1| max "
