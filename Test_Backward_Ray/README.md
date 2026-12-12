@@ -163,13 +163,21 @@ genuine defect in the spline evaluation.
 
 The earlier single-grid upward trial failed its position and time gates. Its
 layout has since been replaced by the split described below. It refuses lookups outside
-the node domain. The downward branch and interpolation between heights remain
-unimplemented; see `Result.md` for convergence, the noise floor and limitations.
+the node domain. The initial downward implementation and height interpolation have not met
+the gates; see `Result.md` for convergence, the noise floor and limitations.
 
 
 ### M4b-2 partial status
 
 The upward table now has separate direct and grazing pieces joined at 90°.
-The 500-node-per-piece trial still has a 2.87 cm worst position error near
-90°, so the requested stop rule was applied. See `Result.md` for the control
+The 500-node-per-piece trial had a 2.87 cm worst position error near
+90° and was stopped under a mistaken reading of the join rule. See `Result.md` for the control
 tolerance limitation and per-height results.
+
+
+### M4b-2 continuation
+
+The split upward table passes the sampled φ=0 gates at 1000 nodes per piece.
+The experimental downward branch fails near sea level with the current
+8-point quadrature. Height interpolation and the full M4 gate remain pending;
+see `Result.md` for controls, convergence, and the failing cell.

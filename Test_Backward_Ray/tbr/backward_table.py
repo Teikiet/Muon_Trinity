@@ -5,8 +5,9 @@ Direct rays use Chebyshev nodes in cos(theta); grazing rays use Chebyshev
 nodes in sqrt(cos(theta) - cos(theta_limit)). The pieces meet at 90 degrees
 and use separate four-point Lagrange stencils.
 Queries beyond the ground-reach limit or the node range are refused. Source
-heights must be table heights above the observer; the downward branch and
-interpolation between heights are not implemented. The gate is not yet met.
+heights must be stored nodes. An optional downward table handles the initial
+descending leg; its sea-level quadrature currently fails the gate. Interpolation
+between heights is not implemented. The full gate is not yet met.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from .atmosphere import EARTH_RADIUS_M
 from .exact_tracer import C_LIGHT, GROUND_ASL_M, OBSERVER_ASL_M
 from .model import model_label
 
-__all__ = ["BackwardTable", "gauss_legendre", "lagrange4"]
+__all__ = ["BackwardTable", "DownwardTable", "gauss_legendre", "lagrange4"]
 
 _GAUSS = {}
 QUANTITIES = ("Phi", "L", "Lopt", "tau")
@@ -53,7 +54,8 @@ class BackwardTable:
     def __init__(self, model, extinction=None, wavelength_nm=400.0, n_p=100,
                  heights=None, h_top_m=119_900.0, n_gauss=8,
                  adaptive=False, observer_asl_m=OBSERVER_ASL_M,
-                 ground_asl_m=GROUND_ASL_M):
+                 ground_asl_m=GROUND_ASL_M, downward_heights=None,
+                 downward_n_p=None):
         self.model = model
         self.label = model_label(model)
         self.extinction = extinction
@@ -75,6 +77,12 @@ class BackwardTable:
         self.build_time_s = float("nan")
         self._build_nodes()
         self._build_values()
+        self.downward = None
+        if downward_heights is not None:
+            self.downward = DownwardTable(
+                model, extinction, wavelength_nm, n_p=downward_n_p or n_p,
+                heights=downward_heights, n_gauss=n_gauss,
+                observer_asl_m=observer_asl_m, ground_asl_m=ground_asl_m)
 
     # ---- the model ----------------------------------------------------------
     def N_derivs(self, r):
@@ -311,9 +319,10 @@ class BackwardTable:
 
     @property
     def memory_bytes(self):
-        return int(sum(a.nbytes for a in (self.direct, self.grazing, self.u_nodes,
-                                          self.w_nodes, self.direct_theta_deg,
-                                          self.grazing_theta_deg)))
+        size = sum(a.nbytes for a in (self.direct, self.grazing, self.u_nodes,
+                                       self.w_nodes, self.direct_theta_deg,
+                                       self.grazing_theta_deg))
+        return int(size + (self.downward.memory_bytes if self.downward is not None else 0))
 
 
     # ---- lookup -------------------------------------------------------------
@@ -326,6 +335,12 @@ class BackwardTable:
         control set stores, so the direction residual is a plain angle between two
         unit vectors.
         """
+        if float(h_asl_m) < self.r_ground - EARTH_RADIUS_M:
+            return {"valid": False, "status": "ground-blocked"}
+        if float(h_asl_m) < self.r_obs - EARTH_RADIUS_M:
+            if self.downward is None:
+                return {"valid": False, "status": "outside-table"}
+            return self.downward.lookup(theta_deg, h_asl_m, phi_deg)
         th = math.radians(float(theta_deg))
         p = self.q_obs * math.sin(th)
         sigma = 1.0 if math.cos(th) < 0.0 else -1.0
@@ -384,3 +399,102 @@ class BackwardTable:
     def direction_at_E(self, theta_deg, h_asl_m):
         """The backward-ray unit direction at E, without building the position."""
         return self.lookup(theta_deg, h_asl_m)["u_backward"]
+
+
+class DownwardTable(BackwardTable):
+    """Experimental pre-perigee downward rays, at supplied source heights.
+
+    Each height has its own critical-angle endpoint and Chebyshev grid in
+    sqrt(cos(theta_c) - cos(theta)). Heights between nodes are not supported.
+    """
+
+    def __init__(self, model, extinction=None, wavelength_nm=400.0, n_p=500,
+                 heights=None, theta_max_deg=95.0, n_gauss=8,
+                 observer_asl_m=OBSERVER_ASL_M, ground_asl_m=GROUND_ASL_M):
+        import time
+        if heights is None:
+            raise ValueError('downward heights are required')
+        self.model, self.extinction = model, extinction
+        self.label = model_label(model)
+        self.wavelength_nm = float(wavelength_nm)
+        self.f_phase = float(getattr(model, 'f_phase', 1.0))
+        self.n_p, self.n_gauss = int(n_p), int(n_gauss)
+        if self.n_p < 4:
+            raise ValueError('at least four nodes are required')
+        self.heights = np.asarray(heights, float)
+        self.n_h = len(self.heights)
+        if np.any(self.heights < ground_asl_m) or np.any(self.heights >= observer_asl_m):
+            raise ValueError('downward heights must be between ground and observer')
+        self.r_obs = EARTH_RADIUS_M + observer_asl_m
+        self.r_ground = EARTH_RADIUS_M + ground_asl_m
+        self.h_top_m = float(observer_asl_m)
+        self.r_top = self.r_obs
+        self.q_obs, self.q_ground = self.q(self.r_obs), self.q(self.r_ground)
+        self.theta_max_deg = float(theta_max_deg)
+        start = time.time()
+        self.cos_critical = np.empty(self.n_h)
+        self.xi_nodes = np.empty((self.n_h, self.n_p))
+        self.values = np.empty((self.n_h, self.n_p, 4))
+        edge = (1.0 - np.cos(np.pi * np.arange(self.n_p)/(self.n_p-1))) / 2.0
+        for j, h in enumerate(self.heights):
+            r_h = EARTH_RADIUS_M + h
+            q_h = self.q(r_h)
+            self.cos_critical[j] = -math.sqrt(max(0., 1. - (q_h/self.q_obs)**2))
+            xi_max = math.sqrt(self.cos_critical[j] - math.cos(math.radians(self.theta_max_deg)))
+            self.xi_nodes[j] = xi_max * edge
+            for i, xi in enumerate(self.xi_nodes[j]):
+                cos_theta = self.cos_critical[j] - xi*xi
+                p = self.q_obs * math.sqrt(max(0., 1. - cos_theta*cos_theta))
+                r_t = self.turning_radius(p)
+                if i == 0:
+                    p, r_t = q_h, r_h
+                v_h = math.sqrt(max(0., r_h-r_t))
+                v_obs = math.sqrt(max(0., self.r_obs-r_t))
+                self.values[j, i] = self.integrate(r_t, p, v_h, v_obs)
+        self.build_time_s = time.time() - start
+
+    @property
+    def memory_bytes(self):
+        return self.values.nbytes + self.xi_nodes.nbytes + self.cos_critical.nbytes
+
+    def lookup(self, theta_deg, h_asl_m, phi_deg=0.0):
+        theta, h = float(theta_deg), float(h_asl_m)
+        out = {'theta_deg': theta, 'phi_deg': float(phi_deg), 'h_asl_m': h,
+               'valid': False, 'status': 'unreachable', 'piece': 'downward'}
+        if h < self.r_ground-EARTH_RADIUS_M:
+            out['status'] = 'ground-blocked'
+            return out
+        j = int(np.argmin(abs(self.heights-h)))
+        if abs(self.heights[j]-h) > 1e-6:
+            raise ValueError(f'h={h} is not a stored downward height')
+        cos_theta = math.cos(math.radians(theta))
+        delta = self.cos_critical[j] - cos_theta
+        if theta <= 90. or delta < 0.:
+            return out
+        xi = math.sqrt(delta)
+        xs = self.xi_nodes[j]
+        if not (xs[0] <= xi <= xs[-1]):
+            out['status'] = 'outside-table'
+            return out
+        if xi == xs[0]:
+            values = self.values[j, 0]
+        elif xi == xs[-1]:
+            values = self.values[j, -1]
+        else:
+            values = [lagrange4(xs, self.values[j, :, m], xi) for m in range(4)]
+        vals = dict(zip(QUANTITIES, values))
+        phi = math.radians(phi_deg)
+        radial = np.array([1., 0., 0.])
+        tangent = np.array([0., math.sin(phi), math.cos(phi)])
+        r_h = EARTH_RADIUS_M + h
+        E = r_h*(math.cos(vals['Phi'])*radial + math.sin(vals['Phi'])*tangent)
+        rhat = E/r_h
+        t_hat = tangent - float(tangent @ rhat)*rhat
+        t_hat /= np.linalg.norm(t_hat)
+        p = self.q_obs * math.sin(math.radians(theta))
+        sinpsi = min(1., p/self.q(r_h))
+        u_back = -math.sqrt(max(0., 1.-sinpsi*sinpsi))*rhat + sinpsi*t_hat
+        out.update(vals)
+        out.update(valid=True, status='valid', E=E, u_backward=u_back,
+                   u_photon=-u_back, p=p, t_ns=vals['Lopt']/C_LIGHT*1e9)
+        return out

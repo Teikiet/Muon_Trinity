@@ -132,3 +132,13 @@ def test_reach_limit_lookup(table):
         assert table.lookup(theta, 3500.)["valid"]
     for theta in np.linspace(horizon + 1e-7, 92., 101):
         assert not table.lookup(theta, 3500.)["valid"]
+
+
+def test_join_distance_counts_actual_node_intervals(table):
+    from scripts.m4b2_convergence import join_distance
+    n = table.n_p
+    for i in (0, 1, 3, 30):
+        theta = float(table.direct_theta_deg[i])
+        assert join_distance(theta, n, table.cos_limit) == pytest.approx(i, abs=1e-9)
+        theta = float(table.grazing_theta_deg[-1-i])
+        assert join_distance(theta, n, table.cos_limit) == pytest.approx(i, abs=1e-8)

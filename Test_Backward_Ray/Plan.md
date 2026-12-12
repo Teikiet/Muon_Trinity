@@ -226,15 +226,32 @@ where measurable above the tracer noise floor, and never silently extrapolate.
 For the planned downward branch, use the source height to select the branch:
 θ ≤ 90° uses upward; between 90° and the height-dependent θ_c, a source above
 the observer uses upward and one below uses downward; beyond θ_c only downward
-is eligible. Ground is the sea-level sphere. This selection is not implemented
-yet, and interpolation between heights must be tested before claiming a pass.
+is eligible. Ground is the sea-level sphere. This selection now has an experimental implementation; the sea-level gate
+fails and interpolation between heights must be tested before claiming a pass.
 
 
 ### M4b-2 result
 
 The split direct/grazing upward layout is implemented. At 500 nodes per piece
 per height, the worst primary-model cell is 89.025°/3500 m, with 2.87 cm
-position error; because it remains in the review's near-90 problem region,
-the stop rule applies. The broad-angle control's loose τ tolerance also needs
+position error; the initial decision to stop there misread the join rule. The broad-angle control's loose τ tolerance also needs
 tightening before a full-gate verdict. See Result.md M4b-2. Downward and M2c
 remain pending.
+
+
+### M4b-2 continuation
+
+The reviewer corrected the stop condition: the worst cell must be within
+three actual node intervals of the 90° join. The earlier 89.025° stop was
+incorrect. The tightened φ=0 broad-angle control and 1000-node trial meet
+the sampled absolute gates with 3.80 position order; the 2000-node trial
+also passes with order 4.06. The remaining M4 gates are pending. See Result.md.
+
+
+### M4b-2 continuation: downward failure
+
+The 1000- and 2000-node upward φ=0 trials pass their sampled absolute gates
+with orders 3.80 and 4.06 respectively. The newly implemented downward table
+fails at sea level: 0.379 m and 1.264 ns at 91.604°. Direct quadrature at
+that query isolates the 8-point Gauss rule as a limiter. The requested stop
+rule applies; height interpolation, production and M2c remain pending.

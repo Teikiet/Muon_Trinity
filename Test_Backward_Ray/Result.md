@@ -817,8 +817,9 @@ contact are refused by the existing strict validity rule.
 
 The position error is well above the previously measured grazing tracer floor
 of 3–10 µm. The 500-node worst cell remains in the 89.0°–90.8° near-90 region
-identified by the review, so the requested stop rule was applied. The 1000
-and 2000 node runs were not completed, and no passing size is recommended.
+identified by the review, so the stop rule was initially applied. This was a
+misreading; the 1000- and 2000-node runs were subsequently completed as
+reported below.
 The two tested grids had zero refusals and zero false accepts over the control
 cells. `M4b2_worst_by_height.csv` records all heights; the 85°–92° and
 91.4°–91.62° cells are listed separately in the `M4b2_*` CSV files. At 500
@@ -841,3 +842,66 @@ is 0.00564 m away.
 
 The downward branch, height interpolation, production repeat and M2c were not
 started. No `TBR-M4` passing tag was created.
+
+
+## M4b-2 continuation — revised join rule and downward trial (partial)
+
+The earlier stop was based on an overly broad reading of the near-90 rule.
+The reviewer clarified that the relevant condition is a worst cell within
+three actual node intervals of the join; 89.025° at 500 nodes is about 41.6
+intervals away. The 250→500 order 3.80 therefore supports continuing.
+
+The 59 broad angles below 85° used by `cells_for` were retraced at φ=0 with
+`atol_tau=1e-6`, `tol_radius_m=1e-5`. Independent angle files are cached under
+`/tmp/tbr_m4b2_tight_broad/primary` and skipped on rerun. The existing tight
+85°–92° controls are reused. As in the existing M4 comparison, the cell
+comparison uses φ=0; it is not a full-azimuth retrace. A second tighter
+retracing gives per-height broad position differences of 4.0–13.0 µm and
+grazing differences of 3.1–10.3 µm (`M4b2_cont_noise_floor.csv`).
+
+At 1000 nodes per piece per height (20000 entries), the worst position error
+is 0.00205851 m at 89.2°/3500 m, raw time 0.00686754 ns, and τ ratios
+0.998842–1.001174. There are no refusals or false accepts on the control grid.
+The 500→1000 position order is 3.7998 and the worst cell lies 75.3 node
+intervals from 90°. Build 265.6 s, memory 0.672 MB. The 2000-node trial is
+complete: the 1000→2000 position order is 4.056, and 1000 is the smallest
+tested size meeting the sampled upward absolute gates. The 2000-node table
+has maximum position error 0.000123740 m, raw time 0.000412820 ns,
+τ ratios 0.998842–1.001174, zero refusals and false accepts, worst angle
+89.025°/3500 m at 166.5 node intervals from 90°, build 529.5 s and memory
+1.344 MB. This is a φ=0 control-grid result, not a full M4 pass.
+
+
+### Downward branch: sea-level gate failure
+
+The downward branch is now available at explicit stored source heights, using
+height-specific primary-model critical angles and endpoint-inclusive ξ
+Chebyshev nodes. `BackwardTable` dispatches sources below the observer to this
+branch when configured, and refuses sources below sea level. Height
+interpolation remains unsupported. The dense control compares 400 θ values
+from 90° to 95° at eight heights 0–2900 m, φ=0, against primary-model
+`ExactTracer` with `atol_tau=1e-6` and `tol_radius_m=1e-5`; tighter retraces
+were used to measure a per-height position floor.
+
+At 500 nodes per height (4000 entries), 0 false accepts and 0 valid-control
+refusals were found. The τ ratio range was 0.999936–1.000034. However the
+sea-level cell at 91.604010° has **0.378926 m** position error and **1.26432
+ns** raw time error, so both absolute gates fail. At the other seven heights
+the worst position error is at most 3.49e-5 m and the worst raw time is at
+most 0.000117 ns. See `M4b2_down_cells_500.csv` and
+`M4b2_down_height_500.csv`; no convergence order is claimed from one count.
+The sea-level control's maximum difference from the tighter retrace is
+7.3e-6 m.
+
+At that angle, evaluating the downward quadrature directly at the query
+(rather than interpolating table nodes) gives 0.378920 m position error with
+8-point Gauss, 9.4e-6 m with 16 points, and about 1.36e-5 m with 32–128 points,
+against a tighter trace. Thus the 8-point quadrature is a measured limiting
+factor for this cell; the formal turning point is 8.13 m below sea level.
+`M4b2_down_quadrature.csv` contains the reproducible comparison. No assumption
+is made that increasing quadrature order alone passes the full gate.
+
+The instruction to stop on a failure applies. Downward convergence, height
+interpolation, the production repeat and M2c are not completed; no `TBR-M4`
+passing tag was created. The full test suite reports **101 passed** with
+the regenerated C++ dump present.

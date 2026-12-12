@@ -1,0 +1,2 @@
+nodes_per_height,total_entries,build_s,memory_mb,max_position_m,max_time_ns,tau_min,tau_max,refusals,false_accepts
+500,4000,2.9704856872558594,0.160064,0.37892622648994506,1.2643172699365384,0.9999357234806329,1.0000339487829961,0,0
