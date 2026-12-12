@@ -323,3 +323,15 @@ than pass or fail. For one 2500 m mpmath-worst cell, accurate nodes and raw
 ~2nd-order interpolation-only error indicate interpolation or ξ-map
 evaluation, not the tracer. No fix was applied. The order gate is
 unmeasured, and the later M4 stages remain pending. See Result.md.
+
+
+### M4b-2h: order and tracer-floor diagnosis
+
+The 60-digit calculation reproduces the low 500→1000 raw orders; float64
+ξ/weight arithmetic and atmospheric boundaries do not explain them. The
+Lagrange nodal-product phase tracks the observed scaling. A high-precision
+replay of the tracer's same accepted steps and crossing method is accurate to
+~0.0013 µm even with the float launch, versus 0.915–1.748 µm in the float
+tracer; float state/event arithmetic in grazing geometry is implicated.
+No fix was applied and the gates and later M4 stages remain pending. See
+Result.md for the evidence and targeted proposals.

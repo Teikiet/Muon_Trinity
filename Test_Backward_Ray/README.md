@@ -227,3 +227,11 @@ Multi-angle high-precision references put the 39 earlier failures at the
 revised floor. Both sampled order comparisons are entirely at floor, so
 convergence is not established and the full M4 gate remains incomplete.
 No table fix was applied; see `Result.md`.
+
+
+### M4b-2h diagnosis
+
+High-precision interpolation reproduces the observed low two-grid orders,
+which follow the query's phase within the Lagrange stencil. A high-precision
+replay of the tracer's same steps removes the micrometre discrepancy. No fix
+or gate change was applied; see `Result.md`.

@@ -142,3 +142,11 @@ def test_join_distance_counts_actual_node_intervals(table):
         assert join_distance(theta, n, table.cos_limit) == pytest.approx(i, abs=1e-9)
         theta = float(table.grazing_theta_deg[-1-i])
         assert join_distance(theta, n, table.cos_limit) == pytest.approx(i, abs=1e-8)
+
+
+def test_lagrange4_reproduces_cubic_on_uneven_nodes():
+    from tbr.backward_table import lagrange4
+    xs = np.array([-1.0, -0.61, -0.2, 0.17, 0.55, 0.91, 1.4])
+    cubic = lambda x: 0.7 - 1.2*x + 0.3*x*x - 0.8*x*x*x
+    for x in np.linspace(xs[0], xs[-1], 101):
+        assert lagrange4(xs, cubic(xs), float(x)) == pytest.approx(cubic(x), abs=3e-14)

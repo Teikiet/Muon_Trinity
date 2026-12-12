@@ -1,0 +1,5 @@
+h_asl_m,theta_deg,case,source_h,observer_h,critical_theta_deg,refractivity_knots,extinction_boundaries,path_crosses_boundary
+2500.0,90.98997493734336,worst,2500.0,2944,90.62709903697089,,,False
+2500.0,91.03997493734336,nearby,2500.0,2944,90.62709903697089,,,False
+2900.0,90.41353383458646,worst,2900.0,2944,90.19765608694595,,,False
+2900.0,90.46353383458646,nearby,2900.0,2944,90.19765608694595,,,False

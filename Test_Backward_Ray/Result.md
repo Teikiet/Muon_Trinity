@@ -1214,3 +1214,80 @@ cell remains in this sample, but the order gate is not proven: at-floor
 cells are not passes. The upward φ spot check, height interpolation, M5
 direction table and production comparison remain pending. `TBR-M4` was
 not created. The full test suite reports **110 passed**.
+
+
+## M4b-2h — interpolation and tracer-floor diagnosis (partial)
+
+Diagnosis only: no table, interpolation scheme, variable or gate was changed.
+The 60-digit calculation evaluates the same four node indices, ξ map and
+Lagrange formula with high-precision primary-model node values; a separate
+column in `M4b2h_interpolation.csv` also recomputes the Chebyshev grid in
+high precision. The latter agrees with the high-precision calculation on
+the stored float64 grid to the reported digits. Position-equivalent
+interpolation-only errors and raw orders are:
+
+| height / case | θ | 500 error (µm) | 1000 error (µm) | 2000 error (µm) | 500→1000 | 1000→2000 |
+|---|---:|---:|---:|---:|---:|---:|
+| 2500 m worst | 90.98997494° | 4.405565 | 1.103714 | 0.064316 | 1.997 | 4.101 |
+| 2500 m nearby | 91.03997494° | 11.000685 | 0.458406 | 0.000161 | 4.585 | 11.474 |
+| 2900 m worst | 90.41353383° | 11.115993 | 2.032294 | 0.093227 | 2.451 | 4.446 |
+| 2900 m nearby | 90.46353383° | 3.830081 | 1.646571 | 0.069856 | 1.218 | 4.559 |
+
+The 11.474 value is a near-node coincidence, not evidence of an 11th-order
+scheme: the 2000-node query is only 0.000371 of a cell from a node. These are
+raw interpolation-only ratios, not floor-qualified gate passes. For the two
+worst cells, float64 map/weight evaluation differs from the 60-digit result
+by at most 1.83e-10 m (2500 m) and 7.19e-11 m (2900 m), much smaller than
+the micrometre errors. Float64 arithmetic is ruled out as the cause of those
+low 500→1000 orders.
+
+At 2500 m the query lies 0.0439 of a cell from a node at 500 points and
+0.4486 of a cell at 1000. The four-node Lagrange nodal-product scaling gives
+order 2.003 over this doubling, matching the measured 1.997; the
+error/product factor changes by only about 0.45%. At 2900 m the corresponding
+product order is 2.470 versus measured 2.451. This identifies node-phase
+alignment as the observed two-grid effect, not a physical discontinuity or
+a generally second-order formula. `M4b2h_orders.csv` records the products and
+fractional positions; near-node ratios should not be overinterpreted.
+
+All four tested paths run from their source height to 2944 m inside the
+2000–3000 m layer; none crosses a primary refractivity knot or extinction
+boundary. All 48 checked stencil rays reach the source before perigee.
+Details: `M4b2h_boundaries.csv` and `M4b2h_interpolation_nodes.csv`. The
+new uneven-grid cubic test reproduces a cubic to 8.88e-16 in float64.
+`DownwardTable.lookup` interpolates Φ, L, Lopt and τ with `lagrange4`; the
+constructor requires at least four nodes, so its `n<4` linear fallback is
+unreachable there. Geometry and direction are then calculated analytically;
+there is no intermediate linear interpolation in ξ or height.
+
+The tracer-floor-setting angles are 90.66416040° at 2500 m and
+90.21303258° at 2900 m. The float64 tracer differs from the 60-digit radial
+reference by 0.915 and 1.748 µm. Tightening rtol from 1e-14 to 5e-15 does
+not change either result or its accepted step count (53 and 22); tighter
+crossing bisection changes the errors by less than 0.001 µm. Altering maximum
+step size makes the error fluctuate non-monotonically, rather than converge
+systematically. No layer boundary is crossed.
+
+An independent diagnostic replays exactly those accepted step lengths using
+60-digit RK arithmetic, including the tracer's single-RK4 crossing landing.
+With the original float64 launch vector, replay errors against the same
+reference are **0.000681 µm** and **0.001289 µm**, versus 0.915 and
+1.748 µm in the float64 tracer. Thus the large discrepancy arises in
+float64 state evolution and/or floating-point crossing evaluation, amplified
+by near-tangent geometry, not from RK truncation at those step sizes or
+launch rounding alone. At the crossing, high-precision reconstruction gives
+invariant shifts of −3.30e-9 and −2.37e-9 m; the corresponding reference
+shifts account for about 0.674 and 1.244 µm. These are diagnostics, not a
+unique attribution to one floating-point operation. Full tolerance,
+crossing, invariant and step-size comparisons are in `M4b2h_tracer.csv`;
+the fixed-step replay is in `M4b2h_replay.csv`.
+
+A targeted follow-up would evaluate higher-precision or compensated
+Earth-scale state/radius and event-landing arithmetic in the control tracer,
+then compare it to the same high-precision references. For interpolation,
+test a centered four-node stencil on the existing ξ grid against a dense
+phase sweep before considering a change; the present data do not prove that
+centering can make every fixed-angle order exceed three. These are proposals
+only; no fix or gate change was applied. The upward φ check, height
+interpolation, M5 direction table and production comparison remain pending.
+No `TBR-M4` tag was created. The full test suite reports **111 passed**.
