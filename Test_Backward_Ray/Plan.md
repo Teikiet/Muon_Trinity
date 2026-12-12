@@ -312,3 +312,14 @@ settings. Per-height floors now combine tolerance-pair, tracer-retrace and
 sampled high-precision reference differences. Under those floors the
 500→1000 comparison has 39 failures, 52 passes and 2406 at floor. Stop per
 the order rule; 1000→2000 and later M4 stages remain pending. See Result.md.
+
+
+### M4b-2g: multi-angle floor diagnosis
+
+The 39 previous failures span 2500/2900 m away from ξ=0. High-precision
+checks at all 39 angles raise the sampled reference floors; all 39, and all
+2497 cells in the two cached-grid order comparisons, are at floor rather
+than pass or fail. For one 2500 m mpmath-worst cell, accurate nodes and raw
+~2nd-order interpolation-only error indicate interpolation or ξ-map
+evaluation, not the tracer. No fix was applied. The order gate is
+unmeasured, and the later M4 stages remain pending. See Result.md.

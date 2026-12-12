@@ -219,3 +219,11 @@ independent-control limitation and remaining work.
 A revised per-height floor and tighter controls reduce the 500→1000
 classification to 39 order failures, 52 passes and 2406 at floor; the
 stop rule applies. See `Result.md` for floor components and limitations.
+
+
+### M4b-2g partial status
+
+Multi-angle high-precision references put the 39 earlier failures at the
+revised floor. Both sampled order comparisons are entirely at floor, so
+convergence is not established and the full M4 gate remains incomplete.
+No table fix was applied; see `Result.md`.

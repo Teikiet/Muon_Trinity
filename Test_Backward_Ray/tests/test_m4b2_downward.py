@@ -159,3 +159,13 @@ def test_reference_floor_combines_independent_estimates():
         reference_floor(0., 0., 0.)
     with pytest.raises(ValueError):
         reference_floor(-1., 1., 1.)
+
+
+def test_multi_angle_floor_uses_maximum_and_rejects_too_few():
+    from scripts.m4b2g_floor import multi_angle_floor
+    assert multi_angle_floor(0., 2e-7, [1e-8, 3e-7, 2e-8, 4e-8, 5e-8]) == 3e-7
+    assert multi_angle_floor(4e-7, 2e-7, [1e-8]*5) == 4e-7
+    with pytest.raises(ValueError, match='at least five'):
+        multi_angle_floor(0., 1e-7, [1e-8]*4)
+    with pytest.raises(ValueError):
+        multi_angle_floor(0., 0., [0.]*5)

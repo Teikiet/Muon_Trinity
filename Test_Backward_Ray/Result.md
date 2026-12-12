@@ -1164,3 +1164,53 @@ user-requested stop rule applies to the 39 remaining failures, so the
 1000→2000 gate, azimuth spot check, height interpolation, production
 comparison and M2c were not run. No `TBR-M4` tag was created. The full
 test suite reports **109 passed**.
+
+
+## M4b-2g — diagnosis of the 39 cells (partial)
+
+No table fix, grid change or variable change was applied. The complete list
+of the 39 prior 500→1000 failures, including ξ, both interval distances,
+edge-node spacings, errors, floor components, error/floor, order and band
+flag, is `M4b2g_failures.csv`. There are 27 cells at 2500 m and 12 at
+2900 m. At 2500 m they span θ=90.66416°–91.95489°, ξ=0.02543–0.15221
+and 196–532 intervals from ξ=0 on the 1000-node grid; ten lie in
+91.4°–91.62°. At 2900 m they span θ=90.21303°–90.90226°,
+ξ=0.01638–0.11089 and 153–425 intervals; none is in that band. They are
+spread across these ranges rather than concentrated at the critical edge.
+All 39 are within 10× their revised per-height F_h at both 500 and 1000
+nodes, whether measured against the earlier control or the new mpmath
+reference; none is above 10×.
+
+All 39 angles were checked against independent 60-digit mpmath references
+(`M4b2g_mpmath_failures.csv`), exceeding the requested five per height.
+The maximum tracer-to-mpmath position difference raises F_h to
+**0.9152 µm** at 2500 m and **1.7482 µm** at 2900 m. These are maxima of
+the sampled differences, not proven bounds for unsampled angles. With
+those floors, all 39 prior failures are at floor for both 500→1000 and
+1000→2000; no order is assigned to them. Their raw errors and gate metrics
+at all three counts remain in the CSV.
+
+Four stored Lagrange-node values were compared to high precision for both
+the earlier-control worst and the mpmath-worst cell at each height and both
+node counts (`M4b2g_stencil_nodes.csv`). At the mpmath-worst 2500 m cell,
+θ=90.98997494°, every checked node has position error below **0.043 µm**,
+but the interpolation-only errors are **4.405 → 1.104 µm**, a raw order
+of **1.997**. The interpolated stored-node contribution is below 0.010 µm.
+This direct decomposition attributes that observed error to interpolation
+or ξ-map evaluation rather than the tracer. It is still classified at
+floor under the requested F_h rule, so 1.997 is not a gate-qualified order.
+At the earlier-control worst 2500 m cell, one node differs by up to
+0.139 µm; the other comparisons and the 2900 m stencils are recorded
+individually. A possible next diagnostic is to compare more accurate ξ and
+weight arithmetic with the same four-node layout, without changing ξ or
+introducing grading; no such fix was applied here.
+
+The cached 500, 1000 and 2000 tables were also evaluated on the full φ=0
+control grid, substituting the mpmath values for the 39 checked rays. At
+each count, all sampled absolute gates pass, with zero wrong refusals and
+false accepts; maxima are in `M4b2g_gate_summary.csv`. Both order comparisons
+have **0 pass, 0 fail, 2497 at floor**. Thus no above-floor sub-third-order
+cell remains in this sample, but the order gate is not proven: at-floor
+cells are not passes. The upward φ spot check, height interpolation, M5
+direction table and production comparison remain pending. `TBR-M4` was
+not created. The full test suite reports **110 passed**.
