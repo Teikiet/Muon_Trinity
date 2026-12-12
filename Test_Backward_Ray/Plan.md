@@ -289,3 +289,15 @@ above ground. The 500/1000-node tolerance-pair checks pass, but the 2000-node
 sea-level index 1 differs by 0.0237903 m / 79.3784 ps / 1.56299e-6 in τ.
 Stop per the node-acceptance rule; the order gate and later milestones remain
 pending. `Result.md` records the measured floors and their limitations.
+
+
+### M4b-2e: endpoint fixed, per-cell order stop
+
+The sea-level starting gap is now evaluated analytically from ξ² and the
+first v panel is treated separately; 500/1000/2000 node comparisons and
+eleven 50-digit references meet the requested node tolerances. With the
+reviewer's tolerance-pair F_h, however, 1086 sampled 500→1000 cells are
+below order three (1013 also lie within 5× the independently measured
+tracer difference). Stop per the per-cell order rule; do not claim that a
+zero tolerance-pair difference proves zero numerical error. Upward φ,
+height interpolation, production and M2c remain pending. See Result.md.

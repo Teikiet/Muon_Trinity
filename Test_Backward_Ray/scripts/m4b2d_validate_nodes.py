@@ -26,9 +26,9 @@ def main():
     summary=[]
     for n in (500,1000,2000):
         try:
-            a=DownwardTable(model,ex,n_p=n,heights=HEIGHTS,quadrature_rtol=1e-12)
+            a=DownwardTable(model,ex,n_p=n,heights=HEIGHTS,quadrature_rtol=1e-12,sea_gap_fix=False)
             print(f'{n}: baseline built in {a.build_time_s:.1f} s',flush=True)
-            b=DownwardTable(model,ex,n_p=n,heights=HEIGHTS,quadrature_rtol=1e-13)
+            b=DownwardTable(model,ex,n_p=n,heights=HEIGHTS,quadrature_rtol=1e-13,sea_gap_fix=False)
             print(f'{n}: tighter built in {b.build_time_s:.1f} s',flush=True)
         except ArithmeticError as e:
             write(ROOT/'results/M4b2d_node_failure.csv',[dict(nodes_per_height=n,error=str(e))])

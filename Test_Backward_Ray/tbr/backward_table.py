@@ -412,7 +412,7 @@ class DownwardTable(BackwardTable):
                  heights=None, theta_max_deg=95.0, n_gauss=16,
                  observer_asl_m=OBSERVER_ASL_M, ground_asl_m=GROUND_ASL_M,
                  critical_cosines=None, quadrature_mode="adaptive",
-                 quadrature_rtol=1e-12):
+                 quadrature_rtol=1e-12, sea_gap_fix=True):
         import time
         if heights is None:
             raise ValueError('downward heights are required')
@@ -425,6 +425,7 @@ class DownwardTable(BackwardTable):
             raise ValueError("unknown downward quadrature mode")
         self.quadrature_mode = quadrature_mode
         self.quadrature_rtol = float(quadrature_rtol)
+        self.sea_gap_fix = bool(sea_gap_fix)
         if self.n_p < 4:
             raise ValueError('at least four nodes are required')
         self.heights = np.asarray(heights, float)
@@ -457,17 +458,30 @@ class DownwardTable(BackwardTable):
                 cos_theta = self.cos_critical[j] - xi*xi
                 p = self.q_obs * math.sqrt(max(0., 1. - cos_theta*cos_theta))
                 r_t = self.turning_radius(p)
+                ground_gap = (self.sea_level_gap(xi, self.cos_critical[j]) if self.quadrature_mode == "adaptive" and self.sea_gap_fix
+                              and h == 0.0 and self.r_ground == EARTH_RADIUS_M else None)
                 if i == 0:
                     p, r_t = q_h, r_h
-                v_h = math.sqrt(max(0., r_h-r_t))
-                v_obs = math.sqrt(max(0., self.r_obs-r_t))
+                v_h = math.sqrt(ground_gap) if ground_gap is not None else math.sqrt(max(0., r_h-r_t))
+                v_obs = (math.sqrt(self.r_obs-self.r_ground+ground_gap) if ground_gap is not None
+                         else math.sqrt(max(0., self.r_obs-r_t)))
                 try:
-                    self.values[j, i] = (self._downward_integrate(r_t, p, v_h, v_obs)
+                    self.values[j, i] = (self._downward_integrate(r_t, p, v_h, v_obs, ground_gap=ground_gap)
                                          if self.quadrature_mode == "adaptive" else
                                          self.integrate(r_t, p, v_h, v_obs))
                 except ArithmeticError as exc:
                     raise ArithmeticError(f"downward node h={h}, index={i}, xi={xi}: {exc}") from exc
         self.build_time_s = time.time() - start
+
+    def sea_level_gap(self, xi, cos_critical=None):
+        """Formal ground-to-turning gap, without subtracting Earth-scale radii."""
+        cc = (-math.sqrt(max(0.0, 1.0-(self.q_ground/self.q_obs)**2))
+              if cos_critical is None else float(cos_critical))
+        z = float(xi)*float(xi)
+        d = self.q_obs*self.q_obs*z*(z-2.0*cc)
+        cos_theta = cc-z
+        p = self.q_obs*math.sqrt(max(0.0, 1.0-cos_theta*cos_theta))
+        return d/((self.q_ground+p)*self.n_of(self.r_ground))
 
     def _downward_edges(self, r_t, v_lo, v_hi):
         """All spline and extinction boundaries strictly inside the ray leg."""
@@ -485,7 +499,7 @@ class DownwardTable(BackwardTable):
                     edges.append(v)
         return sorted(set(edges))
 
-    def _downward_integrate(self, r_t, p, v_lo, v_hi):
+    def _downward_integrate(self, r_t, p, v_lo, v_hi, ground_gap=None):
         """Adaptive Gauss-Kronrod, on physical panels, with stable q differences.
 
         A formal turning point below the ground is only a coordinate origin;
@@ -494,7 +508,7 @@ class DownwardTable(BackwardTable):
         from scipy.integrate import quad
         from functools import lru_cache
         import bisect
-        h_t = r_t - EARTH_RADIUS_M
+        h_t = -ground_gap if ground_gap is not None else r_t - EARTH_RADIUS_M
         n_t = self.model.N0 if h_t <= 0 else self.N_derivs(r_t)[0]
         knots = self.model.alt_km
         def spline_delta(h, v2):
@@ -540,15 +554,33 @@ class DownwardTable(BackwardTable):
             return np.array([2.0*p/(radius*math.sqrt(b))*EARTH_RADIUS_M,
                              ds, n*ds, self.alpha(radius)*ds*1e4])
         accum = np.zeros(4)
-        edges = self._downward_edges(r_t, v_lo, v_hi)
-        for lo, hi in zip(edges[:-1], edges[1:]):
+        if ground_gap is None:
+            edges = self._downward_edges(r_t, v_lo, v_hi)
+        else:
+            heights = [1000.0*h for h in self.model.alt_km]
+            if self.extinction is not None:
+                heights.extend(self.extinction.heights_m)
+            edges = [v_lo, v_hi]
+            for h in heights:
+                v = math.sqrt(ground_gap+float(h))
+                if v_lo < v < v_hi:
+                    edges.append(v)
+            edges = sorted(set(edges))
+            # The first panel resolves the physical ground endpoint.  Its end
+            # follows the existing v coordinate and leaves the xi grid intact.
+            first_end = max(16.0*v_lo, 1.0)
+            if v_lo > 0.0 and first_end < edges[1]:
+                edges.insert(1, first_end)
+        for panel, (lo, hi) in enumerate(zip(edges[:-1], edges[1:])):
             # QUADPACK's scalar adaptive Gauss-Kronrod estimator can reach the
             # requested tolerance here when the vector estimator reports a
             # roundoff stop. Share equal abscissae across the four components.
             cached = lru_cache(maxsize=4096)(integrand)
             for component in range(4):
+                panel_abs = (self.quadrature_rtol*abs(cached((lo+hi)*0.5)[component])*(hi-lo)*0.1
+                             if ground_gap is not None and panel == 0 else 0.0)
                 result = quad(lambda v: cached(v)[component], lo, hi,
-                              epsabs=0.0, epsrel=self.quadrature_rtol,
+                              epsabs=panel_abs, epsrel=self.quadrature_rtol,
                               limit=200, full_output=1)
                 if len(result) != 3:
                     raise ArithmeticError(f"downward quadrature failed on [{lo}, {hi}], "

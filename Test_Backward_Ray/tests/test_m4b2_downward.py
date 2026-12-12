@@ -115,3 +115,36 @@ def test_ground_refusal_and_physical_descending_path(extinction, monkeypatch):
     assert table.lookup(95., -0.01)['status'] == 'ground-blocked'
     assert table.q_obs*math.sin(math.radians(95.)) < table.q_ground
     assert table.lookup(95., 0.)['valid']
+
+
+def test_analytic_sea_gap_matches_high_precision(down):
+    import mpmath as mp
+    mp.mp.dps = 50
+    qo, qg = mp.mpf(down.q_obs), mp.mpf(down.q_ground)
+    cc = -mp.sqrt(1-(qg/qo)**2)
+    ng = mp.mpf(down.n_of(down.r_ground))
+    for x in (1e-8, 1e-7, 1e-6, 3e-4):
+        xi=mp.mpf(x); z=xi*xi
+        p=qo*mp.sqrt(1-(cc-z)**2)
+        expected=qo*qo*z*(z-2*cc)/((qg+p)*ng)
+        assert down.sea_level_gap(x) == pytest.approx(float(expected), rel=1e-11)
+
+
+def test_sea_first_panel_matches_50_digit_reference(down):
+    import csv
+    from pathlib import Path
+    from tbr.atmosphere import EARTH_RADIUS_M
+    from tbr.exact_tracer import C_LIGHT
+    path=Path(__file__).resolve().parent.parent/'results/M4b2e_reference.csv'
+    with path.open() as f:
+        ref=next(r for r in csv.DictReader(f) if r['name']=='probe_1e-08')
+    xi=float(ref['xi']); gap=down.sea_level_gap(xi)
+    ct=down.cos_critical[0]-xi*xi
+    p=down.q_obs*math.sqrt(1-ct*ct)
+    rt=down.turning_radius(p)
+    for tol in (1e-12,1e-13):
+        down.quadrature_rtol=tol
+        value=down._downward_integrate(rt,p,math.sqrt(gap),math.sqrt(2944+gap),ground_gap=gap)
+        assert abs(value[0]-float(ref['Phi_rad']))*EARTH_RADIUS_M < 1e-6
+        assert abs(value[2]/C_LIGHT*1e9-float(ref['time_ns']))*1000 < .01
+        assert abs(value[3]-float(ref['tau'])) < 1e-9

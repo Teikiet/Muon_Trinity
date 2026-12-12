@@ -204,3 +204,11 @@ results do not establish node accuracy at the endpoint. See `Result.md`.
 The downward quadrature now splits at primary spline and extinction knots,
 but the tolerance-pair check fails at one 2000-node sea-level point. The
 downward gate and the later M4 stages remain pending. See `Result.md`.
+
+
+### M4b-2e partial status
+
+The analytic sea-level gap and first-panel calculation pass all requested
+node comparisons, but the sampled 500→1000 per-cell order gate does not
+pass under the specified tolerance-pair floors. See `Result.md` for the
+independent-control limitation and remaining work.

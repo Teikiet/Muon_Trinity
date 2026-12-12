@@ -1057,3 +1057,59 @@ production-model support remains pending.
 The requested failure stop applies. The upward azimuth spot check, height
 interpolation, production comparison and M2c remain pending; no `TBR-M4`
 tag was created. The full test suite reports **106 passed**.
+
+
+## M4b-2e — analytic sea-level gap and first panel (partial)
+
+The formal sea-level ground-to-turning gap is evaluated without subtracting
+Earth-scale radii. With z=ξ², c=cos θ_c, q_g=q(ground) and q_o=q(observer),
+`q_g²-p² = q_o² z (z-2c)`, hence the gap is
+`q_o² z(z-2c) / ((q_g+p) n_ground)`. The downward builder keeps the same
+ξ nodes and v=√(r-r_t) coordinate. Its first ground-endpoint panel ends at
+`max(16 v0, 1)` in v when that lies before the next physical panel boundary;
+it uses an absolute tolerance scaled to that panel along with the requested
+relative tolerance. Other panels retain the knot splitting from M4b-2d.
+
+A 50-digit mpmath calculation independently evaluated L, Φ, t and τ for
+2000-grid indices 0–5 and ξ=1e-8, 2e-8, 1e-7, 5e-7, 1e-6
+(`M4b2e_reference.csv`). The largest relative analytic-gap error at nonzero
+ξ is 2.01e-13; subtracting radii had a worst relative error of 1.0. Across
+the eleven references, the 1e-12 run differs by at most 3.66e-10 m in
+position, 1.24e-6 ps in time and 2.30e-14 in τ; the 1e-13 run's maxima
+are 3.39e-11 m, 1.23e-7 ps and 3.17e-15. The measured L differences are
+also recorded. The reference points and both tolerance runs pass the
+requested acceptance limits.
+
+| nodes/height | checked | max tolerance-pair position | max time | max τ | failed |
+|---:|---:|---:|---:|---:|---:|
+| 500 | 4000 | 8.84e-11 m | 9.71e-8 ps | 3.55e-15 | 0 |
+| 1000 | 8000 | 3.54e-10 m | 9.71e-7 ps | 2.49e-14 | 0 |
+| 2000 | 16000 | 3.54e-10 m | 1.26e-6 ps | 2.31e-14 | 0 |
+
+At 2000, all three maxima occur at sea level, index 2, ξ=6.0099418e-7,
+θ=91.601398215525°. `M4b2e_node_agreement_*.csv` records every node.
+Across all sizes, the prescribed position floor is 3.54e-10 m at sea level
+and zero at the other heights. Identical tolerance-run results do not prove
+zero integration or control error; independently retraced control differences
+remain recorded beside these floors. Upward code and representative arrays
+were checked bit-identical to `TBR-M4b-2c` using
+`scripts/m4b2d_upward_invariance.py`.
+
+The φ=0 downward control grid has 2497 valid cells. At 500 and 1000 nodes,
+all sampled absolute gates pass with respectively 32.60 and 15.62 µm worst
+position, 0.0001088 and 0.00005210 ns worst raw time, τ ratios within
+0.99999942–1.00000034, and zero wrong refusals or false accepts. The 1500 m
+worst cell is θ=91.12781955°, ξ=0.00340438, at 36.44 / 72.97 node intervals
+from the edge for 500 / 1000; its errors are 15.64 / 15.62 µm. Each band
+cell and five worst cells per height are in `M4b2e_band_*` and
+`M4b2e_worst_*`.
+
+Applying the requested per-cell 5×F_h rule to 500→1000 gives **1410 passes,
+1086 below-third-order cells, and 1 at floor**. Of the 1086, 1013 have at
+least one comparison error within five times the independently measured
+tracer difference; 73 do not. In particular, at 2500 m and 91.528822° the
+errors are 0.210→0.823 µm, with F_h=0 and independent tracer difference
+0.033 µm. These figures follow the requested definition; the zero F_h
+values cannot establish that these are noise-free asymptotic orders. The
+stop rule applies, so the 2000-node lookup gate and later M4 stages were
+not run. No `TBR-M4` tag was created. The full suite reports **108 passed**.
