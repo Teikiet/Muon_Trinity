@@ -148,3 +148,14 @@ def test_sea_first_panel_matches_50_digit_reference(down):
         assert abs(value[0]-float(ref['Phi_rad']))*EARTH_RADIUS_M < 1e-6
         assert abs(value[2]/C_LIGHT*1e9-float(ref['time_ns']))*1000 < .01
         assert abs(value[3]-float(ref['tau'])) < 1e-9
+
+
+def test_reference_floor_combines_independent_estimates():
+    from scripts.m4b2f_floor import reference_floor
+    assert reference_floor(0., 2e-7, 1e-7) == 2e-7
+    assert reference_floor(3e-7, 2e-7, 1e-7) == 3e-7
+    assert reference_floor(0., 0., 4e-7) == 4e-7
+    with pytest.raises(ValueError):
+        reference_floor(0., 0., 0.)
+    with pytest.raises(ValueError):
+        reference_floor(-1., 1., 1.)

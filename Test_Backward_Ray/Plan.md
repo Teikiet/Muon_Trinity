@@ -301,3 +301,14 @@ below order three (1013 also lie within 5× the independently measured
 tracer difference). Stop per the per-cell order rule; do not claim that a
 zero tolerance-pair difference proves zero numerical error. Upward φ,
 height interpolation, production and M2c remain pending. See Result.md.
+
+
+### M4b-2f: revised floor stop
+
+The worst 500- and 1000-node cells are different, so the special same-cell
+near-first-order stop does not apply. The 73 previously flagged cells and
+then the full downward grid were retraced with tighter, consistent tracer
+settings. Per-height floors now combine tolerance-pair, tracer-retrace and
+sampled high-precision reference differences. Under those floors the
+500→1000 comparison has 39 failures, 52 passes and 2406 at floor. Stop per
+the order rule; 1000→2000 and later M4 stages remain pending. See Result.md.

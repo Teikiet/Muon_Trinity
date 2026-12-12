@@ -212,3 +212,10 @@ The analytic sea-level gap and first-panel calculation pass all requested
 node comparisons, but the sampled 500→1000 per-cell order gate does not
 pass under the specified tolerance-pair floors. See `Result.md` for the
 independent-control limitation and remaining work.
+
+
+### M4b-2f partial status
+
+A revised per-height floor and tighter controls reduce the 500→1000
+classification to 39 order failures, 52 passes and 2406 at floor; the
+stop rule applies. See `Result.md` for floor components and limitations.

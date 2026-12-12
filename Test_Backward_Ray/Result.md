@@ -1113,3 +1113,54 @@ errors are 0.210→0.823 µm, with F_h=0 and independent tracer difference
 values cannot establish that these are noise-free asymptotic orders. The
 stop rule applies, so the 2000-node lookup gate and later M4 stages were
 not run. No `TBR-M4` tag was created. The full suite reports **108 passed**.
+
+
+## M4b-2f — revised reference floors (partial)
+
+The original 500-node global worst cell was h=2900 m, θ=90.42606516°,
+ξ=0.06313817, 154.41 node intervals from the endpoint, error 32.5966 µm.
+The original 1000-node global worst was h=1500 m, θ=91.12781955°,
+ξ=0.00340438, 72.97 intervals, error 15.6156 µm. They are different cells,
+so the review's conditional same-cell/node-stencil diagnosis did not apply.
+
+The 73 previously flagged cells (48 at 2500 m, 25 at 2900 m) were retraced
+at `atol_tau=1e-9`, `rtol=1e-14` and then compared to a retrace at
+`atol_tau=1e-10`, `rtol=5e-15`; their maximum old-to-tight position change
+was 3.45e-8 m. The entire 400-angle downward control grid was then
+regenerated with those same two settings, and reachability was unchanged.
+The primary model was independently integrated with mpmath at 55 and 70
+digits at one 500-node worst-cell angle per height. The floor at each height
+is the maximum of all-node tolerance-pair difference, the max tight-to-tighter
+tracer difference on the grid, and the sampled tracer-to-mpmath and
+55-to-70-digit differences. `M4b2f_floors.csv` records all components;
+mpmath was sampled at one angle per height, so it is not a demonstrated
+upper bound on reference error over every angle.
+
+| h (m) | F_h (m) | dominant estimate |
+|---:|---:|---|
+| 0 | 1.012e-5 | tracer vs sampled mpmath |
+| 250 | 4.396e-6 | tracer retrace |
+| 500 | 4.839e-6 | tracer retrace |
+| 1000 | 3.405e-6 | tracer retrace |
+| 1500 | 9.541e-6 | tracer vs sampled mpmath |
+| 2000 | 2.050e-6 | tracer retrace |
+| 2500 | 1.094e-7 | tracer vs sampled mpmath |
+| 2900 | 1.508e-7 | tracer vs sampled mpmath |
+
+On the tightened φ=0 control grid, the 500-node worst is 32.5621 µm at
+2900 m / 90.42606516° / ξ=0.06313817 / 154.41 intervals; the 1000-node
+worst is 9.42809 µm at 0 m / 91.60401003° / ξ=0.00675032 / 106.42
+intervals. All sampled absolute gates pass: worst raw time 0.000108639 /
+0.000031461 ns, τ ratios within 0.9999999382–1.0000000344, zero wrong
+refusals and zero false accepts. `M4b2f_band_*` and `M4b2f_worst_*` list
+the requested band cells and five worst cells at every height.
+
+The 500→1000 per-cell classification is **52 pass, 39 below order 3, and
+2406 at floor**. All 39 failures are at 2500/2900 m. Reclassifying the
+previously flagged 73 gives **39 fail and 34 at floor**
+(`M4b2f_reclass73.csv`). At 500 nodes no cells at 0–1500 m exceed 5F_h;
+those heights have no measurable order and are not counted as passes. The
+user-requested stop rule applies to the 39 remaining failures, so the
+1000→2000 gate, azimuth spot check, height interpolation, production
+comparison and M2c were not run. No `TBR-M4` tag was created. The full
+test suite reports **109 passed**.
