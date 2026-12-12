@@ -6,7 +6,7 @@ nodes in sqrt(cos(theta) - cos(theta_limit)). The pieces meet at 90 degrees
 and use separate four-point Lagrange stencils.
 Queries beyond the ground-reach limit or the node range are refused. Source
 heights must be stored nodes. An optional downward table handles the initial
-descending leg; its sea-level quadrature currently fails the gate. Interpolation
+descending leg with a separately configured quadrature order. Interpolation
 between heights is not implemented. The full gate is not yet met.
 """
 from __future__ import annotations
@@ -55,7 +55,7 @@ class BackwardTable:
                  heights=None, h_top_m=119_900.0, n_gauss=8,
                  adaptive=False, observer_asl_m=OBSERVER_ASL_M,
                  ground_asl_m=GROUND_ASL_M, downward_heights=None,
-                 downward_n_p=None):
+                 downward_n_p=None, downward_n_gauss=16):
         self.model = model
         self.label = model_label(model)
         self.extinction = extinction
@@ -81,7 +81,7 @@ class BackwardTable:
         if downward_heights is not None:
             self.downward = DownwardTable(
                 model, extinction, wavelength_nm, n_p=downward_n_p or n_p,
-                heights=downward_heights, n_gauss=n_gauss,
+                heights=downward_heights, n_gauss=downward_n_gauss,
                 observer_asl_m=observer_asl_m, ground_asl_m=ground_asl_m)
 
     # ---- the model ----------------------------------------------------------
@@ -409,7 +409,7 @@ class DownwardTable(BackwardTable):
     """
 
     def __init__(self, model, extinction=None, wavelength_nm=400.0, n_p=500,
-                 heights=None, theta_max_deg=95.0, n_gauss=8,
+                 heights=None, theta_max_deg=95.0, n_gauss=16,
                  observer_asl_m=OBSERVER_ASL_M, ground_asl_m=GROUND_ASL_M):
         import time
         if heights is None:

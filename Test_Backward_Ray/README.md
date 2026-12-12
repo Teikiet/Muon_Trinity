@@ -178,6 +178,14 @@ tolerance limitation and per-height results.
 ### M4b-2 continuation
 
 The split upward table passes the sampled φ=0 gates at 1000 nodes per piece.
-The experimental downward branch fails near sea level with the current
-8-point quadrature. Height interpolation and the full M4 gate remain pending;
+The original 8-point downward quadrature failed near sea level; a subsequent
+16-point trial passes sampled absolute gates but fails the convergence-order
+rule. Height interpolation and the full M4 gate remain pending;
 see `Result.md` for controls, convergence, and the failing cell.
+
+
+### M4b-2b partial status
+
+Downward 16-point quadrature passes the sampled absolute gates, but the
+1000→2000 order falls below three at two heights. The requested stop rule
+applies; see `Result.md` for the node study and control floors.

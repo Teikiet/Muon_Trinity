@@ -905,3 +905,49 @@ The instruction to stop on a failure applies. Downward convergence, height
 interpolation, the production repeat and M2c are not completed; no `TBR-M4`
 passing tag was created. The full test suite reports **101 passed** with
 the regenerated C++ dump present.
+
+
+## M4b-2b — downward quadrature and convergence (partial)
+
+The downward controls use independent path-length adaptive RK4 step doubling
+and bisection, not the table's Gauss rule (`ExactTracer._try_step` and
+`trace`). For this trial the φ=0 controls were tightened to `rtol=1e-13`,
+`atol_pos=1e-6`, `atol_dir=1e-15`, `atol_tau=1e-8`, crossing tolerance
+`1e-7` m, and compared with another retrace at `rtol=1e-14`, `atol_tau=1e-9`,
+crossing tolerance `1e-8` m.
+
+The ten worst old cells were mapped to their nearest stored nodes and those
+node values were evaluated with 8, 16, 32 and 64-point Gauss rules. Against
+64 points, the maximum position / time differences across those nodes were:
+
+| points | position difference | time difference |
+|---:|---:|---:|
+| 8 | 0.390146 m | 1301.75 ps |
+| 16 | 4.25e-6 m | 0.0142 ps |
+| 32 | 7.96e-8 m | 0.000266 ps |
+
+Sixteen points is the cheapest tested rule meeting both 10 µm and 1 ps
+stability limits. Full per-node values appear in `M4b2b_node_convergence.csv`.
+The downward default was changed to 16; the upward quadrature remains at 8.
+A test constructs tables with 8 and 16 downward points and verifies the
+stored upward direct and grazing arrays are bit-identical.
+
+| downward nodes per height | max position | max raw time | τ ratio range | refusals / false accepts | build |
+|---:|---:|---:|---:|---:|---:|
+| 500 | 3.2605e-5 m | 0.0001088 ns | 0.99999942–1.00000034 | 0 / 0 | 5.10 s |
+| 1000 | 1.6433e-5 m | 0.00005483 ns | 0.99999942–1.00000034 | 0 / 0 | 10.26 s |
+| 2000 | 1.7388e-5 m | 0.00005801 ns | 0.99999942–1.00000034 | 0 / 0 | 23.91 s |
+
+All three sampled absolute gates pass. At 2500 and 2900 m, 500→1000 orders
+are 3.816 and 3.841; 1000→2000 orders are **0.496 and 0.391**, with the
+2000-node errors 0.955 µm and 1.735 µm against measured tracer floors of
+0.033 µm and 0.040 µm, respectively. For other heights, one or both errors
+are within three times the control floor, so order is not reported. The
+global worst cells at 500, 1000 and 2000 nodes lie about 154, 73 and 146
+node intervals from their respective ξ=0 endpoints; the 2000-node worst is
+at 1500 m, 91.127820°. CSVs contain each height and each 91.4°–91.62° cell.
+
+The sub-third-order results trigger the requested stop rule. The upward φ
+spot check, interpolation between heights, production comparison and M2c
+remain pending; no `TBR-M4` tag was made. The full test suite reports
+**102 passed**, including the upward invariance test.

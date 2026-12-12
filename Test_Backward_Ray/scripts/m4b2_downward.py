@@ -14,7 +14,7 @@ from tbr.paths import ABS_FILE
 
 HEIGHTS = np.array([0., 250., 500., 1000., 1500., 2000., 2500., 2900.])
 ANGLES = np.linspace(90., 95., 400)
-CACHE = Path('/tmp/tbr_m4b2_downward_primary.npz')
+CACHE = Path('/tmp/tbr_m4b2b_downward_tighter_primary.npz')
 
 def controls(model):
     if CACHE.exists():
@@ -22,11 +22,11 @@ def controls(model):
             return {k: file[k] for k in file.files}
     result = np.full((len(ANGLES), len(HEIGHTS), 9), np.nan)
     floor = np.zeros(len(HEIGHTS))
-    normal = ExactTracer(model, atol_tau=1e-6)
-    tighter = ExactTracer(model, atol_pos=1e-6, atol_dir=1e-15, atol_tau=1e-8, rtol=1e-13)
+    normal = ExactTracer(model, atol_pos=1e-6, atol_dir=1e-15, atol_tau=1e-8, rtol=1e-13)
+    tighter = ExactTracer(model, atol_pos=1e-7, atol_dir=1e-16, atol_tau=1e-9, rtol=1e-14)
     for i, theta in enumerate(ANGLES):
-        a = normal.trace_backward(theta, 0., h_targets=HEIGHTS, tol_radius_m=1e-5)
-        b = tighter.trace_backward(theta, 0., h_targets=HEIGHTS, tol_radius_m=1e-7)
+        a = normal.trace_backward(theta, 0., h_targets=HEIGHTS, tol_radius_m=1e-7)
+        b = tighter.trace_backward(theta, 0., h_targets=HEIGHTS, tol_radius_m=1e-8)
         for j, h in enumerate(HEIGHTS):
             x, y = a.crossing(h), b.crossing(h)
             if x is None or np.dot(x.x, x.u) >= 0:
@@ -56,7 +56,7 @@ def main():
     control, floor = data['control'], data['position_floor']
     summaries = []
     prev = {}
-    for n in (500, 1000):
+    for n in (500, 1000, 2000):
         table = DownwardTable(model, ex, n_p=n, heights=HEIGHTS)
         cells, by_height = [], []
         for j, h in enumerate(HEIGHTS):
@@ -77,7 +77,7 @@ def main():
             group = [r for r in cells if r['h_asl_m']==h and r['position_m']!='']
             worst = max(group,key=lambda r:r['position_m'])
             err = worst['position_m']
-            order = math.log2(prev[h]/err) if h in prev and min(prev[h],err)>floor[j] else ''
+            order = math.log2(prev[h]/err) if h in prev and min(prev[h],err)>3*floor[j] else ''
             by_height.append(dict(nodes_per_height=n, h_asl_m=h, position_m=err,
                                   worst_theta=worst['theta_deg'], floor_m=floor[j],
                                   order=order, time_ns=max(r['time_ns'] for r in group),
@@ -95,10 +95,16 @@ def main():
                    tau_max=max(r['tau_ratio'] for r in valid),
                    refusals=refused, false_accepts=false)
         summaries.append(row)
-        write(ROOT / f'results/M4b2_down_cells_{n}.csv', cells)
-        write(ROOT / f'results/M4b2_down_height_{n}.csv', by_height)
-        write(ROOT / 'results/M4b2_down_convergence.csv', summaries)
+        write(ROOT / f'results/M4b2b_down_cells_{n}.csv', cells)
+        write(ROOT / f'results/M4b2b_down_band_{n}.csv',
+              [r for r in cells if 91.4 <= r['theta_deg'] <= 91.62])
+        write(ROOT / f'results/M4b2b_down_height_{n}.csv', by_height)
+        write(ROOT / 'results/M4b2b_down_convergence.csv', summaries)
         print(row, flush=True)
+        measured_orders = [r['order'] for r in by_height if r['order'] != '']
+        if measured_orders and min(measured_orders) < 3.:
+            print('STOP: measured downward order below three', flush=True)
+            break
         if refused or false or row['max_position_m'] > .01 or row['max_time_ns'] >= .1 or row['tau_min'] < .99 or row['tau_max'] > 1.01:
             print('STOP: downward gate failed', flush=True)
             break

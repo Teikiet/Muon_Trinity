@@ -57,3 +57,14 @@ def test_branch_selection(extinction):
     assert table.lookup(92., 500.)['piece'] == 'downward'
     assert not table.lookup(92., 3500.)['valid']
     assert table.lookup(95., -1.)['status'] == 'ground-blocked'
+
+
+def test_downward_quadrature_order_does_not_change_upward(extinction):
+    model = make_model('primary', extinction, 400.)
+    a = BackwardTable(model, extinction, n_p=8, heights=[3500.],
+                      downward_heights=[0.], downward_n_p=8, downward_n_gauss=8)
+    b = BackwardTable(model, extinction, n_p=8, heights=[3500.],
+                      downward_heights=[0.], downward_n_p=8, downward_n_gauss=16)
+    assert np.array_equal(a.direct, b.direct)
+    assert np.array_equal(a.grazing, b.grazing)
+    assert a.n_gauss == b.n_gauss == 8

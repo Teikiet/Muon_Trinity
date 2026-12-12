@@ -255,3 +255,13 @@ with orders 3.80 and 4.06 respectively. The newly implemented downward table
 fails at sea level: 0.379 m and 1.264 ns at 91.604°. Direct quadrature at
 that query isolates the 8-point Gauss rule as a limiter. The requested stop
 rule applies; height interpolation, production and M2c remain pending.
+
+
+### M4b-2b: convergence stop
+
+The independent RK4 controls do not use Gauss quadrature. Sixteen-point
+downward quadrature meets the requested node-stability thresholds and the
+500/1000/2000 sampled absolute gates, but the 1000→2000 position orders
+are 0.496 and 0.391 at 2500 and 2900 m, well above their measured tracer
+floors. Stop per the review; upward azimuth checks, height interpolation and
+production are pending. See Result.md.
