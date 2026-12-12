@@ -265,3 +265,14 @@ downward quadrature meets the requested node-stability thresholds and the
 are 0.496 and 0.391 at 2500 and 2900 m, well above their measured tracer
 floors. Stop per the review; upward azimuth checks, height interpolation and
 production are pending. See Result.md.
+
+
+### M4b-2c: node instability and critical-angle test
+
+All-node checks show 16–64 and 32–64 Gauss differences up to 188 m and
+74 m at sea-level nodes near ξ=0, and ~1–2 µm at 2500/2900 m. Rebuilding
+with 32 or 64 points, or with θ_c recomputed to high precision (change
+≤3.25e-15 rad), does not restore third-order 1000→2000 convergence at the
+two diagnostic heights. Stop per the review. Earlier absolute-gate results
+are only on the finite angular grid and do not establish endpoint-node
+accuracy. See Result.md.

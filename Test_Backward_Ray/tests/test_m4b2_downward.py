@@ -68,3 +68,13 @@ def test_downward_quadrature_order_does_not_change_upward(extinction):
     assert np.array_equal(a.direct, b.direct)
     assert np.array_equal(a.grazing, b.grazing)
     assert a.n_gauss == b.n_gauss == 8
+
+
+def test_downward_explicit_critical_cosines(down):
+    alt = DownwardTable(down.model, down.extinction, n_p=8,
+                        heights=down.heights, critical_cosines=down.cos_critical)
+    assert np.array_equal(alt.cos_critical, down.cos_critical)
+    assert alt.lookup(92., 500.)['valid']
+    with pytest.raises(ValueError, match='critical_cosines'):
+        DownwardTable(down.model, down.extinction, n_p=8,
+                      heights=down.heights, critical_cosines=[0.])

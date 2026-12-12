@@ -189,3 +189,11 @@ see `Result.md` for controls, convergence, and the failing cell.
 Downward 16-point quadrature passes the sampled absolute gates, but the
 1000→2000 order falls below three at two heights. The requested stop rule
 applies; see `Result.md` for the node study and control floors.
+
+
+### M4b-2c partial status
+
+The all-node quadrature check exposes large sea-level node instability near
+ξ=0; 32/64-point and tightened critical-angle rebuilds do not restore the
+required downward convergence order. The finite angular-grid absolute-gate
+results do not establish node accuracy at the endpoint. See `Result.md`.

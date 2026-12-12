@@ -410,7 +410,8 @@ class DownwardTable(BackwardTable):
 
     def __init__(self, model, extinction=None, wavelength_nm=400.0, n_p=500,
                  heights=None, theta_max_deg=95.0, n_gauss=16,
-                 observer_asl_m=OBSERVER_ASL_M, ground_asl_m=GROUND_ASL_M):
+                 observer_asl_m=OBSERVER_ASL_M, ground_asl_m=GROUND_ASL_M,
+                 critical_cosines=None):
         import time
         if heights is None:
             raise ValueError('downward heights are required')
@@ -432,6 +433,10 @@ class DownwardTable(BackwardTable):
         self.q_obs, self.q_ground = self.q(self.r_obs), self.q(self.r_ground)
         self.theta_max_deg = float(theta_max_deg)
         start = time.time()
+        if critical_cosines is not None:
+            critical_cosines = np.asarray(critical_cosines, float)
+            if critical_cosines.shape != (self.n_h,):
+                raise ValueError("critical_cosines must match the heights")
         self.cos_critical = np.empty(self.n_h)
         self.xi_nodes = np.empty((self.n_h, self.n_p))
         self.values = np.empty((self.n_h, self.n_p, 4))
@@ -439,7 +444,8 @@ class DownwardTable(BackwardTable):
         for j, h in enumerate(self.heights):
             r_h = EARTH_RADIUS_M + h
             q_h = self.q(r_h)
-            self.cos_critical[j] = -math.sqrt(max(0., 1. - (q_h/self.q_obs)**2))
+            self.cos_critical[j] = (-math.sqrt(max(0., 1. - (q_h/self.q_obs)**2))
+                                    if critical_cosines is None else critical_cosines[j])
             xi_max = math.sqrt(self.cos_critical[j] - math.cos(math.radians(self.theta_max_deg)))
             self.xi_nodes[j] = xi_max * edge
             for i, xi in enumerate(self.xi_nodes[j]):

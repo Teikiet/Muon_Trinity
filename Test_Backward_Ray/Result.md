@@ -951,3 +951,49 @@ The sub-third-order results trigger the requested stop rule. The upward φ
 spot check, interpolation between heights, production comparison and M2c
 remain pending; no `TBR-M4` tag was made. The full test suite reports
 **102 passed**, including the upward invariance test.
+
+
+## M4b-2c — downward error-floor investigation (partial)
+
+The five worst control cells at each height for 1000 and 2000 nodes, including
+ξ and fractional node intervals from ξ=0, are in `M4b2c_worst_cells.csv`.
+At 2500/2900 m the 2000-node worst errors are 0.955/1.735 µm, at about
+353/199 node intervals from the endpoint.
+
+At all 16000 nodes of 2000-node-per-height tables, node values were compared
+for 16, 32 and 64-point Gauss rules (`M4b2c_all_node_stability.csv`). The
+maximum position-equivalent 16–64 / 32–64 differences at 2500 m are
+2.38 / 2.36 µm, and at 2900 m 1.50 / 1.25 µm: comparable to the observed
+lookup floor. This locates numerical instability in the stored node-value
+evaluation at a relevant scale, but does not establish its unique cause.
+
+At sea level, the all-node check reveals a much larger issue that the previous
+ten-node sample missed: 16–64 differs by up to **187.90 m**, and 32–64 by
+up to **74.23 m**, at different nodes near ξ=0 (indices 45 and 79 of 2000).
+These are pairwise differences, not claims that 64 points is exact. The
+previous 16-point stability claim applied only to the ten sampled nodes; it
+does not hold across the table. The 400-angle absolute gate did not resolve
+these closely spaced endpoint nodes, so that gate is not evidence of full
+node accuracy there.
+
+The critical angle was also recomputed using an 80-digit evaluation of the
+analytic invariant root, using the primary model's floating-point q values
+as inputs. Existing vs tightened θ_c differences are at most **3.25e-15
+rad**, below 1e-14 rad. All old and new angles and differences are in
+`M4b2c_critical_angles.csv`; the tightened values were used in independent
+1000- and 2000-node rebuilds.
+
+| build rule | 1000→2000 order, 2500 m | 1000→2000 order, 2900 m |
+|---|---:|---:|
+| 16-point, original θ_c | 0.496 | 0.391 |
+| 32-point, original θ_c | 0.437 | 0.621 |
+| 64-point, original θ_c | 0.452 | 0.474 |
+| 16-point, tightened θ_c | 0.455 | 0.372 |
+
+These errors are above three times their per-height tracer floors; other
+height orders near the floors are marked not measurable in
+`M4b2c_order_comparison.csv`. Neither tested change restores order ≥3. The
+full 500/1000/2000 gate was therefore not rerun, and the requested stop rule
+applies. Upward azimuth spot checks, height interpolation, the production
+comparison and M2c remain pending; no `TBR-M4` tag was created. The full
+test suite reports **103 passed**.
