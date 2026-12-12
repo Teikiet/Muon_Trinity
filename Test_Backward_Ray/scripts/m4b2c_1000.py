@@ -19,7 +19,7 @@ with (ROOT/'results/M4b2c_critical_angles.csv').open() as stream:
     critical = [float(r['new_cos']) for r in csv.DictReader(stream)]
 for label, order, crit in [('old32',32,None),('old64',64,None),('tight16',16,critical)]:
     table = DownwardTable(model, ex, n_p=1000, heights=HEIGHTS, n_gauss=order,
-                          critical_cosines=crit)
+                          critical_cosines=crit, quadrature_mode="legacy")
     rows = []
     for j,h in enumerate(HEIGHTS):
         vals = []

@@ -411,7 +411,8 @@ class DownwardTable(BackwardTable):
     def __init__(self, model, extinction=None, wavelength_nm=400.0, n_p=500,
                  heights=None, theta_max_deg=95.0, n_gauss=16,
                  observer_asl_m=OBSERVER_ASL_M, ground_asl_m=GROUND_ASL_M,
-                 critical_cosines=None):
+                 critical_cosines=None, quadrature_mode="adaptive",
+                 quadrature_rtol=1e-12):
         import time
         if heights is None:
             raise ValueError('downward heights are required')
@@ -420,6 +421,10 @@ class DownwardTable(BackwardTable):
         self.wavelength_nm = float(wavelength_nm)
         self.f_phase = float(getattr(model, 'f_phase', 1.0))
         self.n_p, self.n_gauss = int(n_p), int(n_gauss)
+        if quadrature_mode not in ("adaptive", "legacy"):
+            raise ValueError("unknown downward quadrature mode")
+        self.quadrature_mode = quadrature_mode
+        self.quadrature_rtol = float(quadrature_rtol)
         if self.n_p < 4:
             raise ValueError('at least four nodes are required')
         self.heights = np.asarray(heights, float)
@@ -456,8 +461,103 @@ class DownwardTable(BackwardTable):
                     p, r_t = q_h, r_h
                 v_h = math.sqrt(max(0., r_h-r_t))
                 v_obs = math.sqrt(max(0., self.r_obs-r_t))
-                self.values[j, i] = self.integrate(r_t, p, v_h, v_obs)
+                try:
+                    self.values[j, i] = (self._downward_integrate(r_t, p, v_h, v_obs)
+                                         if self.quadrature_mode == "adaptive" else
+                                         self.integrate(r_t, p, v_h, v_obs))
+                except ArithmeticError as exc:
+                    raise ArithmeticError(f"downward node h={h}, index={i}, xi={xi}: {exc}") from exc
         self.build_time_s = time.time() - start
+
+    def _downward_edges(self, r_t, v_lo, v_hi):
+        """All spline and extinction boundaries strictly inside the ray leg."""
+        altitudes = list(getattr(self.model, "alt_km", ()))
+        heights = [1000.0 * h for h in altitudes]
+        if self.extinction is not None:
+            heights.extend(self.extinction.heights_m)
+        heights.append(self.r_ground - EARTH_RADIUS_M)
+        edges = [v_lo, v_hi]
+        for h in heights:
+            delta = EARTH_RADIUS_M + float(h) - r_t
+            if delta > 0:
+                v = math.sqrt(delta)
+                if v_lo < v < v_hi:
+                    edges.append(v)
+        return sorted(set(edges))
+
+    def _downward_integrate(self, r_t, p, v_lo, v_hi):
+        """Adaptive Gauss-Kronrod, on physical panels, with stable q differences.
+
+        A formal turning point below the ground is only a coordinate origin;
+        the integrated segment starts at the source height, at or above ground.
+        """
+        from scipy.integrate import quad
+        from functools import lru_cache
+        import bisect
+        h_t = r_t - EARTH_RADIUS_M
+        n_t = self.model.N0 if h_t <= 0 else self.N_derivs(r_t)[0]
+        knots = self.model.alt_km
+        def spline_delta(h, v2):
+            """Difference of cubic spline values without subtracting large logs."""
+            base = max(0.0, h_t)
+            if h <= base and not (h_t >= 0 and v2 > 0):
+                return 0.0
+            cursor = base
+            result = 0.0
+            while cursor < h or (cursor == base == h and h_t >= 0 and v2 > 0):
+                k = min(max(bisect.bisect_right(knots, cursor*1e-3)-1, 0), len(knots)-2)
+                left, right = knots[k], knots[k+1]
+                end = min(h, right*1000.0)
+                x = cursor*1e-3-left
+                if cursor == base and end == h and h_t >= 0:
+                    dx = v2*1e-3
+                else:
+                    dx = (end-cursor)*1e-3
+                y = x+dx
+                width = right-left
+                c0, c1 = self.model.c[k], self.model.c[k+1]
+                slope = ((self.model.lnN[k+1]-self.model.lnN[k])/width
+                         - width*(2*c0+c1)/3.0)
+                cubic = (c1-c0)/(3.0*width)
+                result += dx*(slope+c0*(x+y)+cubic*(x*x+x*y+y*y))
+                if end >= h:
+                    break
+                cursor = end
+            return result
+        def integrand(v):
+            v2 = v*v
+            h = max(0.0, math.fsum((h_t, v2)))
+            dn = n_t*math.expm1(spline_delta(h, v2))
+            radius = EARTH_RADIUS_M + h
+            dq_per_v2 = 1.0 + self.f_phase*n_t + radius*self.f_phase*dn/v2
+            dq = dq_per_v2*v2
+            b = dq_per_v2*(2.0*p + dq)
+            if b <= 0.0:
+                raise ArithmeticError(f"nonpositive downward integrand B: {b}")
+            n = 1.0 + self.f_phase*(n_t+dn)
+            q = p+dq
+            ds = 2.0*q/math.sqrt(b)
+            return np.array([2.0*p/(radius*math.sqrt(b))*EARTH_RADIUS_M,
+                             ds, n*ds, self.alpha(radius)*ds*1e4])
+        accum = np.zeros(4)
+        edges = self._downward_edges(r_t, v_lo, v_hi)
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            # QUADPACK's scalar adaptive Gauss-Kronrod estimator can reach the
+            # requested tolerance here when the vector estimator reports a
+            # roundoff stop. Share equal abscissae across the four components.
+            cached = lru_cache(maxsize=4096)(integrand)
+            for component in range(4):
+                result = quad(lambda v: cached(v)[component], lo, hi,
+                              epsabs=0.0, epsrel=self.quadrature_rtol,
+                              limit=200, full_output=1)
+                if len(result) != 3:
+                    raise ArithmeticError(f"downward quadrature failed on [{lo}, {hi}], "
+                                          f"component={component}: {result[3]}; "
+                                          f"error={result[1]}")
+                accum[component] += result[0]
+        accum[0] /= EARTH_RADIUS_M
+        accum[3] /= 1e4
+        return tuple(accum)
 
     @property
     def memory_bytes(self):

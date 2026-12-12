@@ -997,3 +997,63 @@ full 500/1000/2000 gate was therefore not rerun, and the requested stop rule
 applies. Upward azimuth spot checks, height interpolation, the production
 comparison and M2c remain pending; no `TBR-M4` tag was created. The full
 test suite reports **103 passed**.
+
+
+## M4b-2d — sea-level diagnosis and adaptive nodes (partial)
+
+The original worst sea-level node (2000-node grid, index 45) has ξ =
+0.0003041268, θ = 91.601403517°, a formal turning point 0.016481 m below
+sea level, and a physical ground endpoint at v = 0.1283774. The physical
+segment ends at the observer at v = 54.25879. The nearest spline and
+extinction boundaries are at 1000 and 2000 m: v = 31.62304 and 44.72154.
+`M4b2d_sea_integrand.csv` contains the integrand throughout the interval;
+rows below ground are explicitly marked and are diagnostic only.
+
+Below ground the primary model clamps refractivity, so the formal `q²-p²`
+is locally linear in `r-r_t`; at ground the derivative changes. For this
+node q′ is 1.000282 below ground and about 0.827690 immediately above it.
+The old `B` series uses the below-ground derivative even above ground for
+`v²<1`; at v=1 (h=0.983519 m) it switches to the direct formula. The
+resulting artificial jump in dL/dv is about 3569.59 → 3917.41. This feature
+is distinct from the physical derivative change at the ground endpoint.
+
+The reviewer clarified that rays which reach the source before ground contact
+remain valid even when their formal perigee lies below sea level. Actual
+sources below sea level are refused; no physical segment is integrated below
+the ground. The downward builder now uses stable spline differences and
+scalar adaptive Gauss–Kronrod panels split at every primary refractivity
+spline knot, extinction boundary, and physical endpoint. The ξ layout and
+upward builder are unchanged. `M4b2d_upward_invariance.csv` confirms the
+upward class AST and representative primary-model stored arrays are
+bit-identical to `TBR-M4b-2c` (16 nodes per piece, three heights).
+
+Every downward node at 500, 1000 and 2000 nodes per height was built twice
+with relative tolerances 1e-12 and 1e-13. The maxima are:
+
+| nodes / height | nodes checked | max position difference | max time difference | max τ difference | failures |
+|---:|---:|---:|---:|---:|---:|
+| 500 | 4000 | 6.63e-11 m | 9.71e-8 ps | 3.55e-15 | 0 |
+| 1000 | 8000 | 8.84e-11 m | 1.94e-7 ps | 3.55e-15 | 0 |
+| 2000 | 16000 | **0.0237903 m** | **79.3784 ps** | **1.56299e-6** | **1** |
+
+All three maxima at 2000 occur at sea level, node index 1, ξ =
+1.50248638e-7, θ = 91.601398215505°. The two runs give Φ =
+0.03328397390533368 / 0.03328397017117543, Lopt =
+212166.71252449608 / 212166.68872745775 m, and τ =
+12.020813675454123 / 12.020812112463306. Its formal perigee is about
+3.73e-9 m below ground and v_ground is 6.10e-5. Individual node comparisons
+are tracked in `M4b2d_node_agreement_*.csv`.
+
+The requested tolerance-pair F_h values are in `M4b2d_node_floors.csv`; the
+2000-node sea-level value is 0.0237903 m, while the other 2000-node heights
+are recorded as zero because the two tolerance runs produced identical
+floating-point results. Such zeros do **not** establish zero physical or
+tracer error. The sea-level node violates all three acceptance limits, so
+the floors are not accepted and the per-cell convergence and accuracy gate
+were not run. No order or new worst lookup error is claimed. The adaptive
+downward implementation is currently limited to the primary spline model;
+production-model support remains pending.
+
+The requested failure stop applies. The upward azimuth spot check, height
+interpolation, production comparison and M2c remain pending; no `TBR-M4`
+tag was created. The full test suite reports **106 passed**.

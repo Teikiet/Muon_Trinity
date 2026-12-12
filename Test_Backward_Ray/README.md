@@ -197,3 +197,10 @@ The all-node quadrature check exposes large sea-level node instability near
 ξ=0; 32/64-point and tightened critical-angle rebuilds do not restore the
 required downward convergence order. The finite angular-grid absolute-gate
 results do not establish node accuracy at the endpoint. See `Result.md`.
+
+
+### M4b-2d partial status
+
+The downward quadrature now splits at primary spline and extinction knots,
+but the tolerance-pair check fails at one 2000-node sea-level point. The
+downward gate and the later M4 stages remain pending. See `Result.md`.

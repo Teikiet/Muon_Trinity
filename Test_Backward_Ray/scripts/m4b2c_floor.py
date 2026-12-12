@@ -48,7 +48,7 @@ def main():
     for rule, order, crit in [('old16',16,None),('old32',32,None),
                               ('old64',64,None),('tight16',16,critical)]:
         table = DownwardTable(model, ex, n_p=2000, heights=HEIGHTS,
-                              n_gauss=order, critical_cosines=crit)
+                              n_gauss=order, critical_cosines=crit, quadrature_mode="legacy")
         tables[rule] = table
         cells, byheight = [], []
         for j,h in enumerate(HEIGHTS):

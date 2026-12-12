@@ -14,7 +14,7 @@ from tbr.paths import ABS_FILE
 
 ex = Extinction.from_file(ABS_FILE)
 model = make_model('primary', ex, 400.)
-table = DownwardTable(model, ex, n_p=8, heights=[0.])
+table = DownwardTable(model, ex, n_p=8, heights=[0.], quadrature_mode="legacy")
 theta = 91.60401002506265
 trace = ExactTracer(model, atol_pos=1e-6, atol_dir=1e-15, atol_tau=1e-8, rtol=1e-13)
 hit = trace.trace_backward(theta, 0., h_targets=[0.], tol_radius_m=1e-7).crossing(0.)

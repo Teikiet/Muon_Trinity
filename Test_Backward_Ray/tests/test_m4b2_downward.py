@@ -78,3 +78,40 @@ def test_downward_explicit_critical_cosines(down):
     with pytest.raises(ValueError, match='critical_cosines'):
         DownwardTable(down.model, down.extinction, n_p=8,
                       heights=down.heights, critical_cosines=[0.])
+
+
+def test_downward_splits_at_spline_and_extinction_knots(down):
+    p = down.q_obs*math.sin(math.radians(92.))
+    rt = down.turning_radius(p)
+    v_lo = math.sqrt(down.r_ground-rt)
+    v_hi = math.sqrt(down.r_obs-rt)
+    edges = down._downward_edges(rt, v_lo, v_hi)
+    heights = [rt+v*v-6371000. for v in edges]
+    assert heights[0] == pytest.approx(0., abs=1e-8)
+    assert heights[-1] == pytest.approx(2944., abs=1e-8)
+    for knot in (1000., 2000.):
+        assert any(abs(h-knot) < 1e-8 for h in heights)
+
+
+def test_floor_aware_order_classification():
+    from scripts.m4b2d_order import classify_order
+    assert classify_order(20., 5., 1.) == ('at floor', None)
+    result, order = classify_order(96., 6., 1.)
+    assert result == 'pass' and order == pytest.approx(4.)
+    result, order = classify_order(12., 6., 1.)
+    assert result == 'fail' and order == pytest.approx(1.)
+    with pytest.raises(ValueError):
+        classify_order(-1., 1., 0.)
+
+
+def test_ground_refusal_and_physical_descending_path(extinction, monkeypatch):
+    model = make_model('primary', extinction, 400.)
+    original = model.N_and_derivs
+    def physical_only(h):
+        assert h >= 0., f'model evaluated below sea level: {h}'
+        return original(h)
+    monkeypatch.setattr(model, 'N_and_derivs', physical_only)
+    table = DownwardTable(model, extinction, n_p=8, heights=[0., 500.])
+    assert table.lookup(95., -0.01)['status'] == 'ground-blocked'
+    assert table.q_obs*math.sin(math.radians(95.)) < table.q_ground
+    assert table.lookup(95., 0.)['valid']

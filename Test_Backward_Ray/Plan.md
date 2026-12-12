@@ -276,3 +276,16 @@ with 32 or 64 points, or with θ_c recomputed to high precision (change
 two diagnostic heights. Stop per the review. Earlier absolute-gate results
 are only on the finite angular grid and do not establish endpoint-node
 accuracy. See Result.md.
+
+
+### M4b-2d: adaptive node acceptance failed
+
+The user confirmed that a descending ray is valid if it reaches its source
+before ground contact, even when its formal perigee is below ground. The
+primary-model downward builder now splits at spline and extinction knots and
+uses adaptive Gauss–Kronrod without changing ξ. The old sea-level integrand
+had an artificial v=1 jump caused by applying the below-ground derivative
+above ground. The 500/1000-node tolerance-pair checks pass, but the 2000-node
+sea-level index 1 differs by 0.0237903 m / 79.3784 ps / 1.56299e-6 in τ.
+Stop per the node-acceptance rule; the order gate and later milestones remain
+pending. `Result.md` records the measured floors and their limitations.

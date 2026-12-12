@@ -18,7 +18,7 @@ with (ROOT/'results/M4b2_down_cells_500.csv').open() as stream:
 worst = sorted(old, key=lambda r: float(r['position_m']), reverse=True)[:10]
 ex = Extinction.from_file(ABS_FILE)
 model = make_model('primary', ex, 400.)
-table = DownwardTable(model, ex, n_p=500, heights=HEIGHTS)
+table = DownwardTable(model, ex, n_p=500, heights=HEIGHTS, quadrature_mode="legacy")
 rows = []
 for rank, cell in enumerate(worst, 1):
     h, query = float(cell['h_asl_m']), float(cell['theta_deg'])

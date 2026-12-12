@@ -57,7 +57,7 @@ def main():
     summaries = []
     prev = {}
     for n in (500, 1000, 2000):
-        table = DownwardTable(model, ex, n_p=n, heights=HEIGHTS)
+        table = DownwardTable(model, ex, n_p=n, heights=HEIGHTS, quadrature_mode="legacy")
         cells, by_height = [], []
         for j, h in enumerate(HEIGHTS):
             for i, theta in enumerate(ANGLES):
