@@ -52,8 +52,8 @@ def test_validity_matches_the_tracer(table, tracer, theta):
 def test_quadrature_is_exact_at_the_nodes(table):
     """At its own nodes the lookup reproduces the stored quadrature exactly, so
     the residual seen elsewhere is interpolation, not the quadrature."""
-    for i in (0, 30, 60, table.n_p - 1):
-        th = float(table.theta_native_deg[i])
+    for i in (1, 30, 60, table.n_p - 1):
+        th = float(table.theta_nodes_deg[i])
         r = table.lookup(th, 119900.0)
         assert r["Phi"] == pytest.approx(table.direct[i, -1, 0], rel=1e-12)
         assert r["Lopt"] == pytest.approx(table.direct[i, -1, 2], rel=1e-12)
@@ -86,3 +86,22 @@ def test_ground_blocking_starts_at_the_refracted_horizon(table):
     q_ratio = table.q_ground / table.q_obs
     assert math.degrees(math.asin(q_ratio)) == pytest.approx(88.398, abs=2e-3)
     assert 180.0 - math.degrees(math.asin(q_ratio)) == pytest.approx(91.602, abs=2e-3)
+
+
+def test_no_extrapolation(table, monkeypatch):
+    """Every accepted lookup must interpolate within its node range."""
+    import tbr.backward_table as backward_table
+
+    original = backward_table.lagrange4
+
+    def checked(xs, ys, x):
+        assert xs[0] <= x <= xs[-1], (xs[0], x, xs[-1])
+        return original(xs, ys, x)
+
+    monkeypatch.setattr(backward_table, "lagrange4", checked)
+    horizon = 180.0 - math.degrees(math.asin(table.q_ground / table.q_obs))
+    for theta in (0.0, 88.0, 90.0, 90.5, horizon - 1e-5):
+        for height in HEIGHTS:
+            result = table.lookup(theta, height)
+            assert result["valid"]
+            assert all(np.isfinite(result[k]) for k in ("Phi", "L", "Lopt", "tau"))

@@ -1,0 +1,6 @@
+[primary] primary [spline denom=3.0, analytic dN/dh, 50 file nodes]
+[primary] nodes 8000 (800 p-nodes x 10 heights), memory 281.2 kB, build 85.8 s
+[primary] ALL theta: |drho| max 2.208e-02 m, |dt| RAW max 7.366e-02 ns, |tau ratio - 1| max 1.268e-03
+[primary] 85-92 deg: |drho| max 2.208e-02 m, |dt| RAW max 7.366e-02 ns
+[primary] cells passing all three gates: 37 of 41 theta
+[primary] refusals 0, false accepts 0 (control tasks 41)

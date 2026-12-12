@@ -162,8 +162,8 @@ a preempted guest job can be resubmitted without redoing work.  Large products
 | **M3b** | fixed-endpoint comparison (`scripts/m3b_fixed_endpoints.py`): Fermat projection + `∫Δn ds/c` along the primary ray, direction offset from the optical invariant | the raw same-θ Δt is geometry, not a delay | **DONE — the raw 182–207 ns is 99.97 % `n·û·Δx/c`; at fixed endpoints **13–38 ps** (two independent methods agreeing to 0.175 ps worst), 5000× smaller and consistent with M1's 10–30 ps; direction offset **4.85–7.56 µrad** (arrival), not the 0.43–0.54 mrad a two-point comparison suggests** |
 | **M2c** | **PENDING — separate task, do NOT start before M3:** fix the C++ (`corsika/`) — spline `h²/3` + a continuous (non-stepped) derivative, one commit, then re-run the 20-ray comparison; expected ≈1 cm / 0.01 ns at 90.5° | the M2b comparison, re-run against the fixed C++ | pending |
 | **M3** | 10⁵ control pairs on CHPC (one θ per task, 100 φ × 10 h), completeness + azimuth-flatness checks, per-θ and per-(θ,h) tables, secondary-model controls | θ>90° perigee handling; metrics flat in φ | **DONE — exactly 100 000 (θ,φ,h) rows per model, `97 000 valid + 3 000 ground-blocked + 0 failed`; primary azimuth spreads at the tolerance floor (ρ 9.2e-5 m, L 1.5e-4 m, t 0.51 ps, τ 1.5e-3, p 2.8e-9 m) = PASS; production FAILS the same check at 3.2e-2 m / 107 ps (the kink, M2b again); 2.6 s median per task, no C++ port needed** |
-| **M4** | `tbr/backward_table.py` — the table on the **primary** model with the `√(r−r_t)` perigee substitution + Ground lookup; 500/1000/2000/4000 nodes; compared against **both** control sets at the same (θ,φ,h) | §4 targets, per θ; 85°–92° reported separately; zero refusals; memory and build time reported | **PARTIAL (M4a) — the Step-1 tight control is DONE (41 000 rows, `38 000 + 3 000 + 0`, τ spread 2.7e-5 abs / 3.0e-11 rel at τ = 26.7); the table is built with the quadrature exact to 1e-9 at its nodes and ZERO refusals/false accepts, but the p-interpolation near native θ = 90° converges as Δp^−0.9 (the 1/cos θ boundary layer) and misses the gate by 5.4× / 1.8× in the 91.4–91.62° band, more above.  See Result.md M4a for the failures and the fix** |
-| **M4b** | **PENDING:** the near-horizon interpolation (a pole-removing variable or an Airy-type layer), then the production repeat + fixed endpoints + the direction table | the full §4 gate on both models | pending |
+| **M4** | `tbr/backward_table.py` — the table on the **primary** model with the `√(r−r_t)` perigee substitution + Ground lookup; 500/1000/2000/4000 nodes; compared against **both** control sets at the same (θ,φ,h) | §4 targets, per θ; 85°–92° reported separately; zero refusals; memory and build time reported | **PARTIAL (M4a) — the Step-1 tight control is DONE (41 000 rows, `38 000 + 3 000 + 0`, τ spread 2.7e-5 abs / 3.0e-11 rel at τ = 26.7); the table is built with the quadrature exact to 1e-9 at its nodes and ZERO refusals/false accepts, but the interpolation converges as Δp^−0.9 (the former pole diagnosis is withdrawn) and misses the gate by 5.4× / 1.8× in the 91.4–91.62° band, more above.  See Result.md M4a for the failures and the fix** |
+| **M4b** | **PENDING:** test an endpoint-inclusive Chebyshev layout in a cos θ-type coordinate on both branches, then the production repeat + fixed endpoints + the direction table | the full §4 gate on both models | pending |
 | **M5** | Telescope inversion + Jacobian, several pointings | Newton ≤20 iters, 0 failures; `|δ_pred−δ_meas|/|δ_meas| < 1 %` | |
 | **M6** | node convergence, timings, `results/REPORT.md` | production grid chosen; C++ port yes/no (the C++ fix of M2c is presumed in) | |
 
@@ -212,3 +212,19 @@ each milestone are in `Result.md` and in the tag's commit message.
 `graphify-out/`, `modules/data/`, the two QGSJet tab trees) before a push, so
 the test-bench sources and the C++ copy travel together.  Headline numbers for
 each milestone are in `Result.md` and in the tag's commit message.
+
+
+## M4b update — interpolation and branch selection
+
+The earlier 1/cos θ pole explanation is withdrawn: paths to a fixed height
+remain finite at 90°. The endpoint-inclusive Chebyshev layout has been tested on the primary
+upward grazing grid: the 4000→8000 order is 2.84 and the 8000-entry table
+misses the position gate; the stop rule applies (Result.md M4b). Do not use vacuum subtraction,
+log-graded θ nodes, or Airy layers. Require at least third-order convergence
+where measurable above the tracer noise floor, and never silently extrapolate.
+
+For the planned downward branch, use the source height to select the branch:
+θ ≤ 90° uses upward; between 90° and the height-dependent θ_c, a source above
+the observer uses upward and one below uses downward; beyond θ_c only downward
+is eligible. Ground is the sea-level sphere. This selection is not implemented
+yet, and interpolation between heights must be tested before claiming a pass.

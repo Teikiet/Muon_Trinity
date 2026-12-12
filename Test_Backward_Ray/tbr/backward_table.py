@@ -1,70 +1,11 @@
-"""tbr/backward_table.py - the backward ray table (M4).
+"""Experimental upward backward-ray table (M4b).
 
-What this is
-------------
-A *table*, not a tracer.  For a spherically symmetric atmosphere every backward
-ray is a plane curve with the Bouguer invariant `p = n(r) r sin(psi)`, and the
-four quantities the control set needs are quadratures in the radial variable:
-
-    dPhi/dr = p / (r sqrt(n^2 r^2 - p^2))        (the angle swept)
-    dL/dr   = n r / sqrt(n^2 r^2 - p^2)          (geometric path)
-    dL_opt/dr = n^2 r / sqrt(...)                (optical path; t = L_opt / c)
-    dtau/dr = alpha n r / sqrt(...)              (optical depth)
-
-`sqrt(n^2 r^2 - p^2)` vanishes at the perigee `r_t` (where `q = n r = p`) - the
-1/sqrt(r - r_t) singularity.  The regularisation is the C++'s own
-(`TangentPropagator.hpp`, transcribed here, never linked):
-
-    q(r) = n(r) r,   v = sqrt(r - r_t),   B(v) = (q(r_t + v^2)^2 - p^2) / v^2
-    B(0) = 2 p q'(r_t)   (series for v^2 < 1 m, direct form above)
-    dPhi/dv = 2 p / [(r_t + v^2) sqrt(B)]        ds/dv = 2 q / sqrt(B)
-
-One table, no branch flag
--------------------------
-`p = q(r_obs) sin(theta)` is valid for every theta, and with `Psi(v) = INT_0^v`
-the ray from the observer to a height h is
-
-    Q_direct  = Psi_Q(v_h) - Psi_Q(v_obs)   (theta < 90: a direct climb)
-    Q_grazing = Psi_Q(v_h) + Psi_Q(v_obs)   (theta > 90: down to the perigee and up)
-
-so the same p-nodes and the same quadrature serve every angle; `sigma =
-sign(cos theta)` only chooses which of the two stored combinations to read.  A
-*formal* perigee below the ground - what a theta < 88.4 deg ray has, the model
-being clamped to n = n(0) below 0 km - needs no special code at all.
-
-Validity is analytic and separate: a theta < 90 ray ascends and is always valid;
-a theta > 90 ray is valid iff its perigee is above the ground, `q(r_ground) < p`.
-With q_ground/q_obs = 0.999609 that puts the refracted horizon at 91.602 deg (the
-geometric value is 91.74 deg; the tracer agrees with 91.602).
-
-Structure
----------
-`n_p` p-nodes times `n_h` heights; the node count the convergence study reports is
-`n_p * n_h` (500 / 1000 / 2000 / 4000 = 50 / 100 / 200 / 400 nodes at the ten
-production heights).  Every stored value is an exact quadrature from the OBSERVER
-to the height - never a difference of two *interpolated* large numbers, which is
-what a naive "store Psi and subtract" table gets wrong near the horizon
-(measured: a 43 % tau error at 87.8 deg / 3.5 km).
-
-The p-nodes are placed ADAPTIVELY: start from a coarse grid, measure the
-interpolation error at each interval's midpoint against the exact quadrature, and
-bisect the worst interval until the node budget is spent.  A uniform grid cannot
-do this job: Phi(theta) is peaked near grazing (a sqrt-type cusp at the horizon),
-and uniform-in-cos(theta) is coarse exactly where it hurts (measured: 0.4 m at
-30 deg and 27 km at 85 deg with 50 nodes).
-
-STATUS (M4a, honest): the QUADRATURE is right and verified - at the table's own
-nodes it reproduces a direct composite-Gauss evaluation to ~1e-9 relative, the
-validity rule agrees with the tracer on every control cell (0 refusals, 0 false
-accepts), and the vertical ray is exact to 3e-5 m.  What is NOT finished is the
-interpolation across p for the GRAZING combination (sigma = +1, theta > 90): the
-stored L, L_opt and tau are correct there (|dt| <= 0.18 ns, tau ratio 1.0000),
-but Phi comes out with the wrong magnitude/sign for the h = 119.9 km cells
-(measured: a 175 deg direction error, i.e. |drho| ~ 3e6 m, at every theta > 90
-with h = 119.9 km, while the same cells at lower h are fine).  The L/Lopt/tau
-correctness in the same cells says the bug is in the Phi path of the grazing
-lookup (a stencil/range error in the xi coordinate), not in the physics.  Until
-that is fixed the table must NOT be used as an M4 deliverable.
+Radial quadrature uses v = sqrt(r - r_t) to regularise the perigee.
+The interpolation coordinate is w = sqrt(cos(theta) - cos(theta_limit)),
+with endpoint-inclusive Chebyshev nodes and four-point Lagrange interpolation.
+Queries beyond the ground-reach limit or the node range are refused. Source
+heights must be table heights above the observer; the downward branch and
+interpolation between heights are not implemented. The gate is not yet met.
 """
 from __future__ import annotations
 
@@ -176,7 +117,7 @@ class BackwardTable:
                 lo = mid
             else:
                 hi = mid
-            if hi - lo <= 1.0e-11 * hi:
+            if hi - lo <= 2.0e-9:
                 break
         return 0.5 * (lo + hi)
 
@@ -258,7 +199,7 @@ class BackwardTable:
         v_obs = math.sqrt(max(self.r_obs - r_t, 0.0))
         v_h = math.sqrt(max(r_target - r_t, 0.0))
         direct = self.integrate(r_t, p, v_obs, v_h)
-        if r_t > self.r_ground:
+        if r_t >= self.r_ground - 2.0e-9:
             leg_h = self.integrate(r_t, p, 0.0, v_h)
             leg_o = self.integrate(r_t, p, 0.0, v_obs)
             grazing = tuple(leg_h[m] + leg_o[m] for m in range(4))
@@ -327,50 +268,23 @@ class BackwardTable:
         return worst
 
     def _build_nodes(self):
-        """p-node placement in the native theta (0..90 deg) variable.
-
-        Default: a graded explicit grid - 60 % of the nodes uniform over
-        [0, theta_h] and 40 % over [theta_h, 90], where theta_h = 88.398 deg is
-        the native angle of the refracted horizon.  That is where the physics
-        changes fastest (the perigee sweeps the last 3 km of atmosphere in those
-        1.6 deg).  `adaptive=True` instead bisects the interval with the largest
-        measured gate-normalised interpolation error; it is available but not the
-        default (it can collapse onto a degenerate sliver when the error metric
-        is dominated by a single near-horizon cell).
-        """
+        """Build endpoint-inclusive Chebyshev nodes in the signed-angle coordinate."""
         import time
         t0 = time.time()
-        theta_h = math.degrees(math.asin(self.q_ground / self.q_obs))
         if self.adaptive:
-            thetas = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 78.0, 84.0,
-                      theta_h, 89.0, 90.0]
-            thetas = sorted({min(90.0, max(0.0, t)) for t in thetas})
-            cache = self._node_values(thetas)
-            while len(thetas) < self.n_p:
-                best, best_err = None, -1.0
-                for a, b in zip(thetas[:-1], thetas[1:]):
-                    if b - a < 1.0e-3:
-                        continue
-                    mid = 0.5 * (a + b)
-                    if mid in cache:
-                        continue
-                    cache[mid] = self._node_values([mid])[mid]
-                    err = self._gate_error(thetas, cache, mid)
-                    if err > best_err:
-                        best, best_err = mid, err
-                if best is None:
-                    break
-                thetas = sorted(thetas + [best])
-            self.node_cache = cache
-        else:
-            n2 = max(4, int(round(0.4 * self.n_p)))
-            n1 = max(4, self.n_p - n2 + 1)
-            th1 = list(np.linspace(0.0, theta_h, n1))
-            th2 = list(np.linspace(theta_h, 90.0, n2 + 1))[1:]
-            thetas = sorted(set(th1 + th2))
-        self.n_p = len(thetas)
-        self.theta_native_deg = np.array(thetas, float)
-        self.p_nodes = self.q_obs * np.sin(np.radians(self.theta_native_deg))
+            raise ValueError("adaptive node placement is not supported")
+        if self.n_p < 4:
+            raise ValueError("at least four nodes are required")
+        # The primary model supplies the ground-reach limit. q is monotone,
+        # so the invariant gives the same tight root without iterative angle search.
+        self.cos_limit = -math.sqrt(max(0.0, 1.0 - (self.q_ground / self.q_obs)**2))
+        w_max = math.sqrt(1.0 - self.cos_limit)
+        k = np.arange(self.n_p)
+        self.w_nodes = w_max * (1.0 - np.cos(np.pi * k / (self.n_p - 1))) / 2.0
+        cos_nodes = np.clip(self.cos_limit + self.w_nodes**2, -1.0, 1.0)
+        self.theta_nodes_deg = np.degrees(np.arccos(cos_nodes))
+        self.theta_native_deg = np.minimum(self.theta_nodes_deg, 180.0 - self.theta_nodes_deg)
+        self.p_nodes = self.q_obs * np.sin(np.radians(self.theta_nodes_deg))
         self.r_t_nodes = np.array([self.turning_radius(p) for p in self.p_nodes])
         self.build_time_s = time.time() - t0
 
@@ -379,22 +293,23 @@ class BackwardTable:
         t0 = time.time()
         self.direct = np.zeros((self.n_p, self.n_h, 4))
         self.grazing = np.zeros((self.n_p, self.n_h, 4))
-        for i, th in enumerate(self.theta_native_deg):
-            key = float(th)
-            if key in getattr(self, "node_cache", {}):
-                d, g = self.node_cache[key]
-            else:
-                d, g = self._node_values([key])[key]
-            self.direct[i] = d
-            self.grazing[i] = g
+        self.values = np.zeros((self.n_p, self.n_h, 4))
+        for i, theta in enumerate(self.theta_nodes_deg):
+            p = self.p_nodes[i]
+            for j, h in enumerate(self.heights):
+                direct, grazing = self.quadrature(p, EARTH_RADIUS_M + h)
+                value = grazing if theta > 90.0 else direct
+                self.values[i, j] = value
+        self.direct = self.values
+        self.grazing = self.values
         self.build_time_s += time.time() - t0
         return self
 
     @property
     def memory_bytes(self):
         return int(sum(a.nbytes for a in
-                       (self.direct, self.grazing, self.p_nodes,
-                        self.r_t_nodes, self.theta_native_deg)))
+                       (self.values, self.w_nodes, self.p_nodes, self.r_t_nodes,
+                        self.theta_native_deg, self.theta_nodes_deg)))
 
 
     # ---- lookup -------------------------------------------------------------
@@ -424,15 +339,16 @@ class BackwardTable:
                "valid": bool(valid)}
         if not valid:
             return out
-        arr = self.grazing if sigma > 0.0 else self.direct
-        xi_nodes = np.array([self._xi_of(t, r_h, sigma)
-                             for t in self.theta_native_deg])
-        xi = self._xi_of(theta_deg, r_h, sigma)
-        keep = (self.r_t_nodes > self.r_ground) if sigma > 0.0 \
-            else np.ones(self.n_p, bool)
-        order = np.argsort(xi_nodes[keep])
-        xs = xi_nodes[keep][order]
-        ys = arr[keep][order, j, :]
+        delta = math.cos(th) - self.cos_limit
+        if delta < 0.0:
+            out.update(status="outside-table", valid=False)
+            return out
+        xi = math.sqrt(delta)
+        xs = self.w_nodes
+        ys = self.values[:, j, :]
+        if not (xs[0] <= xi <= xs[-1]):
+            out.update(status="outside-table", valid=False)
+            return out
         vals = {name: lagrange4(xs, ys[:, m], xi)
                 for m, name in enumerate(QUANTITIES)}
         phi = math.radians(float(phi_deg))

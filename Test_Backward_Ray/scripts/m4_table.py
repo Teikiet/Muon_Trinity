@@ -103,7 +103,8 @@ def cells_for(table, ctrl, thetas):
                                  + n_h * along) / C_LIGHT * 1e9
                 tau_c = ctrl["tau"][idx]
                 ratio = np.where(tau_c != 0.0, r["tau"] / tau_c, 1.0)
-                ang = np.degrees(np.arccos(np.clip(u @ r["u_backward"], -1, 1))) * 1e6
+                ang = np.arctan2(np.linalg.norm(np.cross(u, r["u_backward"]), axis=1),
+                                 np.clip(u @ r["u_backward"], -1, 1)) * 1e6
                 row.update(d_rho_m=float(d.max()), d_rho_med=float(np.median(d)),
                            dt_ns=float(dt.max()), dt_med=float(np.median(dt)),
                            dt_diag_ns=float(dt_diag.max()),
@@ -140,7 +141,7 @@ def per_theta(rows, model):
             tau_ratio_max=max(tr_hi) if tr_hi else float("nan"),
             d_theta_max_urad=max(ang) if ang else float("nan"),
             pass_rho=(max(d) <= GATE_RHO_M) if d else None,
-            pass_dt=(max(dt) <= GATE_DT_NS) if dt else None,
+            pass_dt=(max(dt) < GATE_DT_NS) if dt else None,
             pass_tau=((min(tr_lo) >= 1 - GATE_TAU and max(tr_hi) <= 1 + GATE_TAU)
                       if tr_lo else None)))
     return out
@@ -184,11 +185,11 @@ def run_model(kind, ex, n_nodes, tag, suffix="", adaptive=False):
                  "refused", "false_accept", "r_t_asl_m", "d_rho_m", "d_rho_med",
                  "dt_ns", "dt_med", "dt_diag_ns", "tau_ratio_min", "tau_ratio_max",
                  "d_theta_urad", "tau"]
-    write_csv(res / f"M4_cells_{kind}{suffix}.csv", cell_keys, rows,
+    write_csv(res / f"M4b_cells_{kind}{suffix}.csv", cell_keys, rows,
               [f"model {kind}: {model_label(table.model)}",
                f"nodes {table.n_p * table.n_h} "
                f"({table.n_p} p-nodes x {table.n_h} heights)",
-               "d_rho/dt/tau are the worst over the 100 azimuths; dt is the RAW "
+               "d_rho/dt/tau compare the phi=0 control; dt is the RAW "
                "gate quantity, dt_diag has n*drho_par/c removed and is a "
                "DIAGNOSTIC only (Plan.md section 4)"])
     theta_keys = ["model", "theta_deg", "n_cells", "valid_rows", "blocked_rows",
@@ -196,11 +197,11 @@ def run_model(kind, ex, n_nodes, tag, suffix="", adaptive=False):
                   "dt_max_ns", "dt_med_ns", "dt_diag_max_ns", "tau_ratio_min",
                   "tau_ratio_max", "d_theta_max_urad", "pass_rho", "pass_dt",
                   "pass_tau"]
-    write_csv(res / f"M4_per_theta_{kind}{suffix}.csv", theta_keys, agg,
+    write_csv(res / f"M4b_per_theta_{kind}{suffix}.csv", theta_keys, agg,
               [f"model {kind}: {model_label(table.model)}",
                f"nodes {table.n_p * table.n_h}",
                "gates: |drho| <= 1 cm, RAW |dt| < 0.1 ns, tau ratio 0.99-1.01"])
-    write_csv(res / f"M4_band_{kind}{suffix}.csv", cell_keys, band,
+    write_csv(res / f"M4b_band_{kind}{suffix}.csv", cell_keys, band,
               [f"model {kind}: the {BAND_LO}-{BAND_HI} deg cells, one by one "
                f"(refracted horizon {HORIZON_DEG} deg)",
                "reported whether or not they pass - nothing is masked"])
@@ -234,7 +235,10 @@ def convergence(ex, kind, tag, counts=NODE_COUNTS):
             dt_max_ns=max(dt) if dt else float("nan"),
             dt_max_85_92_ns=max((r["dt_max_ns"] for r in graze),
                                 default=float("nan")),
-            tau_ratio_max_err=max((abs(x - 1.0) for x in tr), default=float("nan")),
+            tau_ratio_max_err=max((max(abs(r["tau_ratio_min"] - 1.0),
+                                       abs(r["tau_ratio_max"] - 1.0))
+                                   for r in agg if not np.isnan(r["tau_ratio_min"])),
+                                  default=float("nan")),
             n_theta_pass=sum(1 for r in agg if r["pass_rho"] and r["pass_dt"]
                              and r["pass_tau"]),
             n_theta=len(agg),
@@ -288,7 +292,7 @@ def main(argv=None):
         if args.convergence:
             conv_rows += convergence(ex, kind, tag)
     if conv_rows:
-        write_csv(ROOT / "results" / "M4_convergence.csv",
+        write_csv(ROOT / "results" / "M4b_convergence.csv",
                   ["model", "nodes", "n_p", "n_v", "build_s", "memory_kb",
                    "d_rho_max_m", "d_rho_max_85_92_m", "dt_max_ns",
                    "dt_max_85_92_ns", "tau_ratio_max_err", "n_theta_pass",
@@ -296,7 +300,7 @@ def main(argv=None):
                   ["M4 node-count convergence; gates: |drho| <= 1 cm, RAW "
                    "|dt| < 0.1 ns, tau ratio 0.99-1.01"])
     text = "\n".join(summary) + "\n"
-    (ROOT / "results" / "M4_summary.txt").write_text(text)
+    (ROOT / "results" / "M4b_summary.txt").write_text(text)
     print(text)
     return 0
 

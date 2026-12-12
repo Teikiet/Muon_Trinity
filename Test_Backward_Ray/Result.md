@@ -710,7 +710,9 @@ residuals are the worst over the 41 θ of the tight band, at φ = 0):
 | 2010 | 4.62e3 m | 1.51e4 ns | 2.1e-2 | 8 / 41 | 130 kB | 22.8 s |
 | 4010 | 2.27e3 m | 7.44e3 ns | 1.1e-2 | 9 / 41 | 260 kB | 45.2 s |
 
-**The limiter is the native θ = 90° pole.**  A ray leaving the observer at
+**Withdrawn diagnosis:** the following historical paragraph incorrectly asserts a pole. There is no 1/cos θ pole; see the M4b update below.
+
+**Historical claim (withdrawn):**  A ray leaving the observer at
 θ → 90° needs a path ≈ h/cos θ to gain height, so Φ(θ) and L(θ) carry a 1/cos θ
 structure — a boundary layer of width √(h/R) ≈ 7° at h = 119.9 km.  The measured
 convergence is **~Δp^−0.9**, not Δp^−4: the residual is dominated by the few cells
@@ -734,13 +736,62 @@ have "passed" a cell the gate says fails.
 
 ### What is NOT done (and what M4b should be)
 
-1. **The near-horizon interpolation** — the fix is a variable that removes the
-   1/cos θ pole (interpolate in the path length, or in √(90°−θ)), or an analytic
-   uniform (Airy-type) treatment of the θ → 90° layer.  With either, the existing
-   4000-node budget should be ample.
+1. **The near-horizon interpolation** — the proposed fix and node budget in the
+   original M4a diagnosis are withdrawn. Test endpoint-inclusive Chebyshev nodes
+   and measure convergence before drawing a conclusion.
 2. **The production-model repeat** (Step 5) and its **fixed-endpoint** comparison.
 3. **The direction-residual gate table** — the direction is computed and stored
    (4–1500 µrad depending on the cell) but the M5-shaped table is not written yet.
 
 Nothing in `Plan.md` §4 was relaxed: the gate stands, the table fails it above
 ~89°, and that is reported here rather than hidden.
+
+
+## M4b — initial extrapolation check (partial)
+
+The existing table silently extrapolated near the primary-model ground-reach
+limit. With 101 nominal nodes, h = 3500 m and θ = θ_horizon − 0.00001°,
+the query coordinate was 113.418774354 while the last usable node was
+110.768004219. `test_no_extrapolation` exposed this on the original table.
+The lookup now reports `outside-table` and refuses queries outside its node
+range. This is a known valid-ray refusal and does not meet the M4 gate.
+
+The earlier 1/cos θ pole explanation is withdrawn. The downward branch and full gates remain unverified. The three synthetic
+handoff files were subsequently supplied and reviewed.
+
+
+### Primary-model upward Chebyshev trial
+
+The uploaded synthetic report tests **uniform** w for its upward trial; its
+endpoint-inclusive Chebyshev result is for the downward branch. Here the primary
+model was tested with a single endpoint-inclusive Chebyshev grid in
+`w = sqrt(cos(theta) - cos(theta_limit))`. The limit is computed from the
+primary model invariant at sea level. The node count is the total across ten
+heights (50, 100, 200, 400 angular nodes respectively), not nodes per height.
+
+| total entries | worst position (m) | raw time (ns) | position order |
+|---:|---:|---:|---:|
+| 500 | 1311.07 | 4374.28 | — |
+| 1000 | 71.3278 | 237.974 | 4.20 |
+| 2000 | 7.37178 | 24.5950 | 3.27 |
+| 4000 | 0.158442 | 0.528586 | 5.54 |
+| 8000 | 0.02208 | 0.07366 | 2.84 |
+
+The 38 valid grazing control angles at each of ten heights were retraced more
+tightly; the worst position mismatch per height ranges from 3.1e-6 to 1.03e-5 m
+(`results/M4b_noise_floor.csv`). Thus the measured worst errors above are well
+above the tracer floor. This only covers the existing 85°–92° control grid,
+not the full 0°–92° gate. At 4000 entries, 17 of 41 angle rows meet the three
+absolute gates, and there are zero refusals and false accepts in those 410 cells.
+The worst cell is 89.2°, 3500 m. The direction column is now in µrad (the old
+script erroneously converted to degrees before multiplying by 1e6). See the
+M4b CSV files. The downward branch, height interpolation and production repeat
+have not been validated.
+
+At 8000 entries the measured 4000→8000 position order falls to **2.84**,
+above the tracer noise floor but below the required 3. The 8000-entry table
+still fails position (2.21 cm worst); raw time is 0.0737 ns worst. In accordance
+with the stop rule, the downward implementation, production repeat and M2c were
+not started. This is a partial result, not a passing milestone. The supplied
+4000-entry convergence CSV's τ field records only the upper-side error; consult
+the cell CSVs for both sides of the τ ratio.

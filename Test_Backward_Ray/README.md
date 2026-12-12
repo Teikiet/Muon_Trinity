@@ -157,3 +157,13 @@ column integral `A(z) = INT N dz'` and `dNdz = b_i N`.
 
 See `Result.md` (M1) for the five C++ quirks this uncovered, including a
 genuine defect in the spline evaluation.
+
+
+### M4b partial status
+
+The experimental upward table uses an endpoint-inclusive Chebyshev grid in
+`sqrt(cos(theta) - cos(theta_limit))`. Its 4000-entry primary-model grazing
+trial fails the position and raw-time gates; at 8000 entries position still
+fails and the measured convergence order falls below three. It refuses lookups outside
+the node domain. The downward branch and interpolation between heights remain
+unimplemented; see `Result.md` for convergence, the noise floor and limitations.
