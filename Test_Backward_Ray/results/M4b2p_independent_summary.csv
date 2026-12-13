@@ -1,0 +1,5 @@
+metric,cases,table_only,rk_only,both,neither
+position_all_official_failures,66,38,13,7,8
+raw_time_all_official_failures,66,10,0,0,56
+either_all_official_failures,66,38,13,7,8
+raw_time_official_time_failures,6,6,0,0,0

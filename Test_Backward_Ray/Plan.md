@@ -417,3 +417,12 @@ the stop rule. The experimental adapter implements the outward stored-height
 case used in that test; other branches and between-height correction use the
 refracted fallback and remain unvalidated. The 2n production resolution
 candidates are closed. M4 remains partial; see Result.md.
+
+### M4b-2p: full 2000-node production comparison
+
+The 2o correction executed at the 91.125° query and its four selected nodes;
+the straight-ray interpolation remainder is only tens of nanometres and
+2.67e-7 ns. The 2n table arrays were not retained, so the identical
+2000-node-per-piece configuration was rebuilt and exactly reproduced the two
+2n saved scores. The full grid has 66 official position and six raw-time
+failures; independent-reference classifications are in Result.md. The original downward order failures remain.

@@ -1643,3 +1643,76 @@ unchanged; M4 remains partial. Four new regression tests cover straight-shell
 geometry, distinct crossing branches, rotation and missing-crossing fallback.
 
 The full suite reports **124 passed**, including the C++ comparison tests.
+
+### M4b-2p: correction remainder and complete 2000-node production comparison
+
+At 91.125° / 119900 m, the saved 2o correction was used at the query and at
+each of its four nodes 528–531; all five matching outward straight-shell
+crossings existed, so there was **no fallback**. The straight query minus its
+four-node straight interpolation is **(+1.65746e-8, −7.92698e-8) m** in the
+Earth-frame x/z components and **−2.67164e-7 ns** signed optical time. The
+actual correction-minus-original lookup is (+1.76951e-8, −7.89296e-8) m and
+−2.67164e-7 ns; small vector differences reflect output rounding and adding
+the angle correction to a refracted position. These tiny terms explain the
+near-identical 2o scores. The per-node statuses and values are in
+`M4b2p_straight_nodes.csv` and `M4b2p_straight_difference.csv`.
+
+The 2n run did not persist its 2000-node arrays. The same production model,
+heights, angular grid and original builder are therefore used to regenerate
+them, with the two recorded 2n cell scores checked for exact reproduction
+before full-grid scoring. The 2o patch for independent review was generated
+outside the repository at `/tmp/TBR-M4b-2o.patch`.
+
+The regenerated table exactly reproduces both 2n scored cells. The original
+production comparison contains **1020 cells: 990 valid and 30 refusal cases**.
+The full official RK comparison at 2000 nodes per piece gives:
+
+| Metric | 2000-node result | 1000-node baseline |
+|---|---:|---:|
+| Position failures (> 0.01 m) | **66** | 84 |
+| Raw-time failures (≥ 0.1 ns) | **6** | 45 |
+| τ failures (outside 0.99–1.01) | **0** | 0 |
+| Direction failures (≥ 1 µrad) | **0** | 0 |
+| False accepts / wrong refusals | **0 / 0** | 0 / 0 |
+
+The worst official position and raw-time differences are **0.0434138 m** and
+**0.144808 ns**, both at 91° / 3500 m. τ ratios range from 0.998841618 to
+1.000310624. The maximum direction difference is **0.00943454 µrad** at
+79.630976314° / 80000 m. `M4b2p_grid.csv` has every cell, including refusals;
+`M4b2p_grid_summary.csv` records the totals.
+
+Every one of the **66 cells** failing official position or raw time was then
+compared independently with production-model high-precision radial quadrature
+at the same launch geometry and shell. The 12 distinct zeniths were integrated
+once per quadrature rule and reused for their requested shell crossings. The
+reference splits every 10 m production refractivity knot, with 50-digit
+arithmetic; a 40-digit, six-point comparison was used as a stability check,
+and the 91° cases required refinement to 16 points. Across all failures the
+largest final reference-rule differences are **2.85e-7 m** and **9.33e-7 ns**.
+The closest compared position and raw-time errors lie 5.84e-5 m and
+0.01259 ns, respectively, from their limits, so that numerical stability does
+not change these classifications. The new quadrature also agreed with the saved
+2l/2o independent references at 91.125° and 79.630976314° to better than
+2e-24 m in the validation calculation.
+
+For the entire 66-cell official failure union, the counts against the
+independent reference are:
+
+| Limit evaluated | Table only exceeds | RK only exceeds | Both exceed | Neither exceeds |
+|---|---:|---:|---:|---:|
+| Position | 38 | 13 | 7 | 8 |
+| Raw time | 10 | 0 | 0 | 56 |
+| Either position or raw time | 38 | 13 | 7 | 8 |
+
+Of the **six official raw-time failures**, all six are table-only against the
+independent raw-time limit. The other four table-only raw-time exceedances are
+within the 66-cell union because they failed official position. For the worst
+official case, table-versus-reference is 0.0444859 m / 0.148385 ns and
+RK-versus-reference is 0.00107215 m / 0.00357621 ns. The classifications do
+not erase or change the official failures. Per-cell evidence and category
+counts are in `M4b2p_independent.csv` and `M4b2p_independent_summary.csv`.
+
+The full test suite passed **124 tests**, including C++ comparisons. No new
+angular resolution or correction-table rebuild was performed. The frozen
+upward arrays, earlier downward order failures and separate M3b comparison
+remain unchanged; M4 remains partial.

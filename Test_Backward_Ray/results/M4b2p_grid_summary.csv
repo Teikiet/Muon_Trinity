@@ -1,0 +1,2 @@
+total,valid,position_fail,time_fail,union_fail,tau_fail,direction_fail,false_accepts,wrong_refusals,tau_min,tau_max,max_direction_urad,worst_position_m,worst_time_ns,reproduced_2n_cells
+1020,990,66,6,66,0,0,0,0,0.998841618004348,1.0003106244246842,0.009434536818453404,0.04341379495036441,0.14480847555883547,2
