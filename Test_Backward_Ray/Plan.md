@@ -436,3 +436,12 @@ or time failures; the grazing branch has 52 position and 10 raw-time failures
 across 3500–119900 m. At 91° / 3500 m, replacing stored nodes with independent
 values still fails the original formula's gates. The worst-cell decomposition
 and final decision are in Result.md; the recorded downward order failures remain.
+
+### M4b-2r: query-angle dip plus outward ray
+
+The dipping segment is evaluated at the actual grazing angle with production
+knot splits, then combined with the direct lookup at the complementary angle.
+Both 91° cells pass against independent references, but the 119900 m cell
+fails the unchanged official position gate (0.019260 m versus 0.01 m). The
+prescribed stop therefore applies before the 110-cell grazing sweep; M4 stays
+partial and the recorded downward order failures remain. See Result.md.

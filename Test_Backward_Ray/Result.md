@@ -1798,3 +1798,60 @@ The full test suite passed **124 tests**, including the C++ comparisons. The
 2o review patch is attached separately from the repository. The frozen upward
 arrays and recorded downward order failures remain unchanged, so M4 remains
 partial; M2c was not started.
+
+### M4b-2r: dipping segment plus outward ray
+
+At 91° a spherical ray dips from the observer, passes its perigee, returns to
+the observation radius, and then follows the outward ray corresponding to a
+local 89° launch. The 2q table's interpolated common dip and the remaining
+outward contribution were separated using the exact same original grazing
+stencil. Against independent segment quadrature, signed central-angle and raw
+optical-time errors are:
+
+| Evaluation / segment | 3500 m angle (nrad) | 3500 m time (ns) | 119900 m angle (nrad) | 119900 m time (ns) |
+|---|---:|---:|---:|---:|
+| Original interpolated dip | −7.034233 | −0.1495646 | −7.034233 | −0.1495646 |
+| Original remainder after return | +0.055498 | +0.00117989 | +0.040887 | +0.000871224 |
+| Dip interpolated from independent node values | −6.858556 | −0.14582958 | −6.858556 | −0.14582958 |
+| Corresponding independent-node outward remainder | +0.00001837 | +0.000000391 | +0.00000193 | +0.0000000411 |
+| Candidate query-angle dip | −0.000000499 | −0.0000000106 | −0.000000499 | −0.0000000106 |
+| Candidate complementary-angle outward lookup | +0.0198041 | +0.000421118 | −0.0111344 | −0.000234788 |
+
+The common interpolated dip accounts for essentially all of the previously
+observed **−6.86 nrad / −0.14583 ns** reference-node error. The original
+stored-node dip has additional node-value error; signed contributions and
+methods are tracked in `M4b2r_segments.csv`.
+
+The separate experimental `GrazingSplit` adapter evaluates the dip at the
+actual query angle using the perigee variable, production 10 m knots and
+extinction boundaries, with high-precision quadrature and convergence checks.
+It adds the direct-branch lookup at 180°−θ, combines Φ, geometric length,
+optical length and τ, then reconstructs position and direction in the rotated
+Earth frame. The dip is cached by zenith for repeated heights. Direct rays,
+invalid rays and below-observer lookups delegate to the original table;
+the frozen arrays and original lookup are not modified.
+
+Independent validation of the actual 89° outward lookup gives **0.126241 mm /
++0.000421118 ns** at 3500 m and **0.0722723 mm / −0.000234788 ns** at
+119900 m. Its separate reference plus the independent dip agrees with the
+cached 91° full-ray reference to numerical precision. Details are in
+`M4b2r_outward_validation.csv`.
+
+| 91° cell | Candidate vs independent reference: position / raw time | Candidate vs official RK: position / raw time | Decision |
+|---|---:|---:|---|
+| 3500 m | 0.126238 mm / 0.000421107 ns | 1.19839 mm / 0.00399732 ns | pass both |
+| 119900 m | 0.0722757 mm / 0.000234799 ns | **19.2599 mm / 0.0630926 ns** | official position fails |
+
+Both candidate τ ratios and direction errors pass. At 119900 m the official
+RK control itself differs from the cached independent reference by **19.3322
+mm / 0.0633274 ns** (2q); the candidate is close to the independent result,
+but the official comparison remains a failure against the unchanged 10 mm
+limit. `M4b2r_decision.csv` retains both scoring systems.
+
+Per the early stop, the 110 grazing cells, applicable refusals, direct-cell
+invariance sweep and lookup timing were not run. The candidate has not been
+adopted. The old downward order failures and all gates remain; M4 is partial
+and M2c was not started.
+
+The full suite passed **126 tests**, including the new rotation, segment
+combination, cache reuse and branch pass-through regressions.
