@@ -375,3 +375,14 @@ about 0.00359 m. Direct quadrature at the query is much closer to the reference;
 the specific source within the stored-node/angular evaluation remains unresolved.
 No production angular change or blind grid rerun was made. M4 remains partial;
 the recorded downward order failures stand. See Result.md.
+
+### M4b-2m: production lookup decomposition
+
+The 91.125° / 119900 m lookup uses production grazing nodes 528–531. The
+same lookup with independent high-precision values at those nodes still misses
+the gates by 0.173264 m / 0.567542 ns; independent evaluation of the same
+four-point formula agrees to sub-nanometre scale. Stored-node errors partially
+cancel that approximation error. The standing frozen-array and angular-lookup
+constraints leave no in-scope correction established. A production-specific
+angular representation or resolution strategy must be chosen and assessed
+against the unchanged gates. M4 remains partial. See Result.md.

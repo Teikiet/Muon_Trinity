@@ -1490,3 +1490,51 @@ M4 remains partial and M2c was not started.
 
 The full test suite reports **120 passed**, including the C++ table-dump
 comparisons and the new height-lookup regressions.
+
+### M4b-2m: production lookup error decomposition
+
+The 2l production worst case was reproduced at θ = 91.125°, φ = 0°,
+h = 119900 m using the existing 1000-node-per-piece table. It uses the
+**grazing branch**, w = 0.09117071356304284, and zero-based node indices
+528–531. The nodes, launch angles, Lagrange weights, stored Φ/L/Lopt/τ and
+independent high-precision node references are in `M4b2m_nodes.csv`:
+
+| Node | θ (degrees) | Weight |
+|---:|---:|---:|
+| 528 | 91.126090921807 | 0.417004280740177 |
+| 529 | 91.123354888374 | 0.831019044552621 |
+| 530 | 91.120611808187 | −0.312084399078010 |
+| 531 | 91.117861715392 | 0.064061073785212 |
+
+The references use the same production atmosphere and node cosines, with
+50-digit radial quadrature split at the 10 m refractivity knots and extinction
+boundaries. Each Φ, L, Lopt and τ value was temporarily substituted into the
+selected table nodes; the original lookup then selected the same indices and
+performed the original weights and output conversion. The frozen table arrays
+on disk were not changed. The query reference is the saved 2l 50-digit result.
+Position components below use the common Earth-frame x/z axes, in metres;
+time is signed raw table-minus-reference, in ns.
+
+| Evaluation | Δx | Δz | Position magnitude | Signed raw Δt |
+|---|---:|---:|---:|---:|
+| Original lookup | −0.035937566 | +0.159519698 | 0.163517713 | +0.535620366 |
+| Lookup with reference nodes | −0.038079512 | +0.169027369 | 0.173263674 | +0.567542305 |
+| Independent 50-digit formula, reference nodes | −0.038079511 | +0.169027369 | 0.173263674 | +0.567542305 |
+
+Subtracting the reference-node result from the original gives the stored-node
+contribution: **(+0.002141946, −0.009507671) m** and **−0.031921939 ns**.
+It partially cancels the larger approximation error. The reference-node lookup
+and independently evaluated formula differ by approximately 2.2e-10 m in
+position and 5.1e-11 ns in raw time. Recomputing the query coordinate in
+50-digit arithmetic instead of float64 moves the result only 4.66e-10 m and
+1.53e-9 ns. Thus neither lookup arithmetic nor coordinate rounding explains the
+0.17 m residual; the intended formula on these nodes misses both absolute
+gates. `M4b2m_decomposition.csv` and `M4b2m_mapping.csv` retain these values.
+
+Per the stop rule, no fix, stencil sweep or production-grid rerun was made.
+A design decision is needed on a production-specific angular representation or
+resolution strategy that can meet the existing position and raw-time gates;
+the present frozen angular lookup and arrays cannot pass this tested cell.
+The separate M3b fixed-endpoint comparison is unchanged. The recorded original
+downward order failures remain, so M4 stays partial and M2c was not started.
+The full test suite reports **120 passed**, including the C++ comparisons.
