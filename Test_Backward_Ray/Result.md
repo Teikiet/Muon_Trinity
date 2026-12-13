@@ -1433,3 +1433,60 @@ Tracked measurements: `M4b2k_identity.csv`, `M4b2k_upward_phi.csv`,
 `M4b2k_production.csv`, and `M4b2k_m3b.csv`. Temporary table and control
 caches can be regenerated with `scripts/m4b2k_prepare.py`; scoring uses
 `scripts/m4b2k_checks.py`. M4 remains partial and M2c was not started.
+
+### M4b-2l: between-height lookup and production discrepancy
+
+Between stored heights, the lookup selects the closest reachable stored-height
+result at the same angle, then integrates the physical radial segment between
+that height and the query. This is a segment-corrected stored-node lookup,
+not a polynomial approximation in height; it introduces no new stored heights
+and does not extrapolate angular table entries. It retains the original angular
+lookup, handles the downward turning boundary explicitly, and refuses ground
+and out-of-table requests. The added segment integration has a runtime cost;
+no speed gate was evaluated here.
+
+The 16 M4b-2k midpoint cases have **16/16 correct reachability decisions**:
+15 physically reachable and one unreachable. All **15/15 reachable cases**
+pass position, raw time and τ separately. The worst position is **0.000294343 m**
+and worst raw time is **0.000980764 ns**, both at upward θ = 85°, h = 17500 m.
+The largest τ-ratio deviation is **4.65428e-8**, ratio 0.999999953457, at
+upward θ = 85°, h = 65000 m (also 99950 m). Independent RK controls used
+`atol_tau=1e-9`, `rtol=1e-14`, with 1e-8 m crossing tolerance. Individual
+cases and methods are in `M4b2l_height.csv`. This sampled result does not
+claim a full between-height grid pass.
+
+Exact stored-height comparison against `TBR-M4b-2k` gives **zero bitwise
+lookup mismatches** in 1000 upward and 3200 downward cases, covering Φ, L,
+Lopt, τ, E and direction plus validity and status. The saved upward arrays
+remain bit-identical to `TBR-M4b-2c`; no stored arrays were modified. See
+`M4b2l_exact_invariance.csv` and `M4b2k_identity.csv`.
+
+For the production worst cell, θ = 91.125°, φ = 0°, h = 119900 m, all three
+methods use the 10 m log-linear production atmosphere, launch at 2944 m,
+follow the upward crossing after perigee, and compare at the same height.
+Independent radial quadrature splits every 10 m atmosphere cell, uses 50-digit
+arithmetic and 8-point Gauss quadrature per panel. A 40-digit, 6-point repeat
+differs by 2.54e-10 m and 8.31e-10 ns. Against the tighter reference:
+
+| Method | Position error | Raw time error |
+|---|---:|---:|
+| Original production table lookup | 0.163518 m | 0.535620 ns |
+| Production RK control | 0.00359166 m | 0.0117645 ns |
+| Table's direct quadrature at query | 0.00379259 m | 0.0124210 ns |
+
+The table is the dominant contributor to the 2k table-versus-control gap; the
+RK control also differs from the reference. Direct quadrature at the query is
+much closer than the lookup, but this comparison alone does not distinguish
+angular interpolation error from errors in stored node values. Establishing a
+specific in-scope production fix would require further angular/node diagnosis,
+which was excluded for this run. Therefore no production correction or blind
+grid rerun was made; the 2k baseline remains **84 position and 45 raw-time
+failures** and is not a newly measured count. The fixed-endpoint M3b model
+comparison remains separate and report-only. Full numeric values and geometry
+are in `M4b2l_production_reference.csv`.
+
+The original downward 500→1000 order failures 2.00828 and 2.45948 remain;
+M4 remains partial and M2c was not started.
+
+The full test suite reports **120 passed**, including the C++ table-dump
+comparisons and the new height-lookup regressions.

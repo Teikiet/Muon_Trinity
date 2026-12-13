@@ -363,3 +363,15 @@ comparison pass; the sampled direction check passes. Between-height lookup
 fails because neither branch implements it. The production-model repeat
 fails the position and raw-time limits on the sampled controls. See Result.md for all check
 verdicts, production results and case-by-case CSVs.
+
+### M4b-2l: between-height lookup and production isolation
+
+Between-height lookup now anchors to an existing stored-height angular result
+and integrates the intervening physical ray segment. Exact-height lookup and
+arrays are unchanged; sampled midpoints satisfy all absolute gates. At the
+worst production cell the independent high-precision reference shows that the
+existing table contributes about 0.164 m, while the RK control contributes
+about 0.00359 m. Direct quadrature at the query is much closer to the reference;
+the specific source within the stored-node/angular evaluation remains unresolved.
+No production angular change or blind grid rerun was made. M4 remains partial;
+the recorded downward order failures stand. See Result.md.

@@ -5,9 +5,9 @@ Direct rays use Chebyshev nodes in cos(theta); grazing rays use Chebyshev
 nodes in sqrt(cos(theta) - cos(theta_limit)). The pieces meet at 90 degrees
 and use separate four-point Lagrange stencils.
 Queries beyond the ground-reach limit or the node range are refused. Source
-heights must be stored nodes. An optional downward table handles the initial
+heights can be stored nodes or between them. An optional downward table handles the initial
 descending leg with a separately configured quadrature order. Interpolation
-between heights is not implemented. The full gate is not yet met.
+between-height lookups use the existing height nodes. The full gate is not yet met.
 """
 from __future__ import annotations
 
@@ -329,8 +329,9 @@ class BackwardTable:
     def lookup(self, theta_deg, h_asl_m, phi_deg=0.0):
         """The table's answer for one (theta, phi, h).
 
-        h must be one of the stored production heights (the gate is evaluated
-        there); interpolation in h is an M5 extension.  `u_backward` is the
+        Exact stored heights retain the original angular lookup. Between heights,
+        a stored-height answer is corrected by the intervening ray segment.
+        `u_backward` is the
         propagation direction of the *backward* ray at E, the same convention the
         control set stores, so the direction residual is a plain angle between two
         unit vectors.
@@ -341,14 +342,16 @@ class BackwardTable:
             if self.downward is None:
                 return {"valid": False, "status": "outside-table"}
             return self.downward.lookup(theta_deg, h_asl_m, phi_deg)
+        h = float(h_asl_m)
+        if h < self.heights[0] or h > self.heights[-1]:
+            return {"valid": False, "status": "outside-table"}
+        j = int(np.argmin(np.abs(self.heights - h)))
+        if abs(self.heights[j] - h) > 1e-6:
+            return self._lookup_between_heights(theta_deg, h, phi_deg, downward=False)
         th = math.radians(float(theta_deg))
         p = self.q_obs * math.sin(th)
         sigma = 1.0 if math.cos(th) < 0.0 else -1.0
-        r_h = EARTH_RADIUS_M + float(h_asl_m)
-        j = int(np.argmin(np.abs(self.heights - float(h_asl_m))))
-        if abs(self.heights[j] - float(h_asl_m)) > 1e-6:
-            raise ValueError(f"h={h_asl_m} is not one of the stored heights "
-                             f"{list(self.heights)}")
+        r_h = EARTH_RADIUS_M + h
         valid = (sigma < 0.0 or p > self.q_ground) and (r_h <= self.r_top)
         r_t = self.turning_radius(p)
         out = {"theta_deg": float(theta_deg), "phi_deg": float(phi_deg),
@@ -395,6 +398,57 @@ class BackwardTable:
                    u_backward=u_back, u_photon=-u_back,
                    t_ns=vals["Lopt"] / C_LIGHT * 1e9)
         return out
+
+    def _lookup_between_heights(self, theta_deg, h, phi_deg, downward):
+        """Correct a stored-height lookup by the intervening physical segment."""
+        theta = float(theta_deg)
+        if h < self.heights[0] or h > self.heights[-1]:
+            return {'valid': False, 'status': 'outside-table'}
+        p = self.q_obs * math.sin(math.radians(theta))
+        if downward:
+            if theta <= 90. or p > self.q(EARTH_RADIUS_M+h):
+                return {'valid': False, 'status': 'unreachable', 'piece': 'downward'}
+            if theta > self.theta_max_deg:
+                return {'valid': False, 'status': 'outside-table', 'piece': 'downward'}
+        elif not self.status(theta) == 'valid':
+            return {'valid': False, 'status': 'ground-blocked'}
+        i = int(np.searchsorted(self.heights, h)-1)
+        if i < 0 or i >= len(self.heights)-1:
+            return {'valid': False, 'status': 'outside-table'}
+        sample = [self.lookup(theta, float(x), phi_deg) for x in self.heights]
+        anchors = [j for j, row in enumerate(sample) if row['valid']]
+        if not anchors:
+            return {'valid': False, 'status': 'outside-table'}
+        j = min(anchors, key=lambda k: abs(self.heights[k]-h))
+        anchor = sample[j]
+        rt = self.turning_radius(p)
+        v0 = math.sqrt(max(0., EARTH_RADIUS_M+min(h,self.heights[j])-rt))
+        v1 = math.sqrt(max(0., EARTH_RADIUS_M+max(h,self.heights[j])-rt))
+        # Upward optical path grows with height; downward path shrinks.
+        delta = (self._downward_integrate(rt,p,v0,v1) if downward else
+                 self.integrate(rt,p,v0,v1))
+        sign = (1. if h < self.heights[j] else -1.) if downward else (
+               1. if h > self.heights[j] else -1.)
+        values = [anchor[name]+sign*dv for name,dv in zip(QUANTITIES,delta)]
+        method = 'stored-node-physical-segment'
+        vals = dict(zip(QUANTITIES,values))
+        phi=math.radians(float(phi_deg));radial=np.array([1.,0.,0.])
+        tangent=np.array([0.,math.sin(phi),math.cos(phi)])
+        rh=EARTH_RADIUS_M+h
+        E=rh*(math.cos(vals['Phi'])*radial+math.sin(vals['Phi'])*tangent)
+        rhat=E/rh;that=tangent-float(tangent@rhat)*rhat;that/=np.linalg.norm(that)
+        sinpsi=min(1.,p/self.q(rh));cospsi=math.sqrt(max(0.,1.-sinpsi*sinpsi))
+        u=(-cospsi if downward else cospsi)*rhat+sinpsi*that
+        result={'theta_deg':theta,'phi_deg':float(phi_deg),'h_asl_m':h,
+                'valid':True,'status':'valid','piece':'downward' if downward else
+                ('direct' if theta<=90. else 'grazing'), 'height_method':method,
+                'E':E,'u_backward':u,'u_photon':-u,'p':p,'t_ns':vals['Lopt']/C_LIGHT*1e9}
+        result.update(vals)
+        if not downward:
+            rt=self.turning_radius(p)
+            result.update(rho=rh,x=E[0],y=E[1],z=E[2],r_t=rt,r_t_asl_m=rt-EARTH_RADIUS_M,
+                          sigma=1. if math.cos(math.radians(theta))<0 else -1.)
+        return result
 
     def direction_at_E(self, theta_deg, h_asl_m):
         """The backward-ray unit direction at E, without building the position."""
@@ -602,9 +656,12 @@ class DownwardTable(BackwardTable):
         if h < self.r_ground-EARTH_RADIUS_M:
             out['status'] = 'ground-blocked'
             return out
+        if h < self.heights[0] or h > self.heights[-1]:
+            out['status'] = 'outside-table'
+            return out
         j = int(np.argmin(abs(self.heights-h)))
         if abs(self.heights[j]-h) > 1e-6:
-            raise ValueError(f'h={h} is not a stored downward height')
+            return self._lookup_between_heights(theta, h, phi_deg, downward=True)
         cos_theta = math.cos(math.radians(theta))
         delta = self.cos_critical[j] - cos_theta
         if theta <= 90. or delta < 0.:
