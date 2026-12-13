@@ -1291,3 +1291,55 @@ centering can make every fixed-angle order exceed three. These are proposals
 only; no fix or gate change was applied. The upward φ check, height
 interpolation, M5 direction table and production comparison remain pending.
 No `TBR-M4` tag was created. The full test suite reports **111 passed**.
+
+### M4b-2i: independent control and decision
+
+An independent 50-digit Dormand–Prince control selects its own steps and
+locates the height crossing in multiprecision. At the previous floor-setting
+angles 90.6641604010025° (2500 m) and 90.21303258145363° (2900 m), its
+position differences from direct high-precision radial quadrature are
+7.55e-15 m and 2.32e-15 m; optical-path differences are 7.55e-15 m and
+2.32e-15 m. The new control is restricted to the 2000–2944 m layer and
+was applied only to the two heights needed for this decision.
+
+All 41 previously used reference angles were retained (28 at 2500 m, 13 at
+2900 m). The established floor remains the maximum of the table tolerance
+pair, independent control tolerance pair, and mpmath reference term. The
+revised terms, in metres, are:
+
+| Height | Table tolerance pair | Independent tracer | mpmath reference | Floor-setting term |
+|---:|---:|---:|---:|---|
+| 2500 m | 0 | 1.528523e-14 | 4.596037e-10 | mpmath reference |
+| 2900 m | 0 | 2.292636e-15 | 4.640545e-10 | mpmath reference |
+
+The mpmath term includes the earlier reference precision comparison and the
+difference between the float64 reference used in the official gate and cached
+quadrature. This conversion now sets both floors; before conversion the maximum
+RK-versus-quadrature differences are 1.625359e-16 and 2.399701e-17 m. Other heights retain
+their prior floors; their reference rays were not retraced in this run.
+
+The production lookup and original floor-aware order calculation give:
+
+| Height / angle | 500 error | 1000 error | 2000 error | 500→1000 order | 1000→2000 order |
+|---|---:|---:|---:|---:|---:|
+| 2500 m / 90.98997493734336° | 4.402831 µm | 1.094409 µm | 0.0393411 µm | **2.00828 fail** | 4.79797 pass |
+| 2900 m / 90.41353383458646° | 11.102044 µm | 2.018488 µm | 0.0401942 µm | **2.45948 fail** | 5.65014 pass |
+
+Both comparisons are above 5× their respective floors. For these six
+lookups the maximum raw time error is 0.00003705 ns, τ ratios are within
+1.000000000001–1.000000001711, and all position, time, τ and reachability
+checks pass. These are two valid control rays, not a full refusal census.
+
+Separately, the saved four-node Lagrange product predicts 500→1000 error
+ratios of 4.00955 and 5.54198; the actual lookup ratios are 4.02302 and
+5.50018. At 1000→2000 the predicted ratios are 17.1783 and 21.8628 versus
+actual ratios 27.8185 and 50.2184; at these much smaller errors other
+numerical contributions are significant. The products explain the
+observed first comparison without changing the official gate calculation.
+
+The first counterexample is 2500 m, 90.98997493734336°, with errors
+4.402831 and 1.094409 µm, floor 4.596037e-10 m and order 2.00828. Per
+the stop rule no full control sweep or later M4 stages were run. Files
+`M4b2i_validation.csv`, `M4b2i_reference_angles.csv`, `M4b2i_floors.csv`,
+`M4b2i_decision_cells.csv` and `M4b2i_decision_orders.csv` contain the
+measurements. No lookup, table, variable or threshold was changed.

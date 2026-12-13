@@ -335,3 +335,12 @@ replay of the tracer's same accepted steps and crossing method is accurate to
 tracer; float state/event arithmetic in grazing geometry is implicated.
 No fix was applied and the gates and later M4 stages remain pending. See
 Result.md for the evidence and targeted proposals.
+
+### M4b-2i: decision with an independent higher-precision control
+
+The existing downward table fails the unchanged 500→1000 order gate for
+both tested worst cells. At 2500 m and 90.98997493734336°, the official
+lookup errors are 4.402831 and 1.094409 µm, order 2.00828, with a revised
+floor of 4.59604e-10 m. Stop; the remaining control sweep and later M4
+stages are pending. The table, upward branch and thresholds are unchanged.
+See Result.md for independent-control validation and the stencil comparison.
