@@ -1,0 +1,17 @@
+branch,lower_height_m,upper_height_m,query_height_m,theta_deg,status,detail
+upward,3500.0,5000.0,4250.0,85.0,unsupported,"h=4250.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+upward,5000.0,7000.0,6000.0,85.0,unsupported,"h=6000.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+upward,7000.0,10000.0,8500.0,85.0,unsupported,"h=8500.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+upward,10000.0,15000.0,12500.0,85.0,unsupported,"h=12500.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+upward,15000.0,20000.0,17500.0,85.0,unsupported,"h=17500.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+upward,20000.0,30000.0,25000.0,85.0,unsupported,"h=25000.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+upward,30000.0,50000.0,40000.0,85.0,unsupported,"h=40000.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+upward,50000.0,80000.0,65000.0,85.0,unsupported,"h=65000.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+upward,80000.0,119900.0,99950.0,85.0,unsupported,"h=99950.0 is not one of the stored heights [np.float64(3500.0), np.float64(5000.0), np.float64(7000.0), np.float64(10000.0), np.float64(15000.0), np.float64(20000.0), np.float64(30000.0), np.float64(50000.0), np.float64(80000.0), np.float64(119900.0)]"
+downward,0.0,250.0,125.0,91.5,unsupported,h=125.0 is not a stored downward height
+downward,250.0,500.0,375.0,91.5,unsupported,h=375.0 is not a stored downward height
+downward,500.0,1000.0,750.0,91.5,unsupported,h=750.0 is not a stored downward height
+downward,1000.0,1500.0,1250.0,91.5,unsupported,h=1250.0 is not a stored downward height
+downward,1500.0,2000.0,1750.0,91.5,unsupported,h=1750.0 is not a stored downward height
+downward,2000.0,2500.0,2250.0,91.5,unsupported,h=2250.0 is not a stored downward height
+downward,2500.0,2900.0,2700.0,91.5,unsupported,h=2700.0 is not a stored downward height

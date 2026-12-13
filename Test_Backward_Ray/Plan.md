@@ -353,3 +353,13 @@ resolution for both rays. The first centered lookup fails the unchanged
 0.633520 µm, floor 0.000459604 µm, order 1.29678. The experiment stops
 there; the production lookup and remaining stages are unchanged. See
 Result.md.
+
+### M4b-2k: remaining checks on the original table
+
+The user authorized continuing past, but not erasing, the original-table
+500→1000 order failures: 2.00828 at 2500 m and 2.45948 at 2900 m. M4
+therefore remains partial. Upward azimuths and the full frozen-table bit
+comparison pass; the sampled direction check passes. Between-height lookup
+fails because neither branch implements it. The production-model repeat
+fails the position and raw-time limits on the sampled controls. See Result.md for all check
+verdicts, production results and case-by-case CSVs.

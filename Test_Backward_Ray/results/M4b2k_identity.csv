@@ -1,0 +1,2 @@
+reference,nodes_per_piece,heights,direct_bit_identical,grazing_bit_identical,direct_max_abs_diff,grazing_max_abs_diff
+TBR-M4b-2c,1000,10,True,True,0.0,0.0

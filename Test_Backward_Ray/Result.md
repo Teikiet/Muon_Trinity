@@ -1372,3 +1372,64 @@ valid. Detailed indices, errors and classifications are tracked in
 Per the early exit, the second ray was not scored with the centered rule,
 and no dense sweep, further tracer experiments or later M4 stages were run.
 The production lookup, table, grid, upward branch and gates were not changed.
+
+### M4b-2k: remaining checks, original table
+
+The user authorized these checks despite the original downward table's
+500→1000 order failures. Those failures remain: order **2.00828** at
+2500 m / 90.98997493734336° and **2.45948** at 2900 m /
+90.41353383458646°; see M4b-2i. The M4b-2j centered experiment is not used.
+
+* **Upward φ and frozen table — PASS.** Rebuilt 1000-node-per-piece arrays
+  at all ten heights match `TBR-M4b-2c` bit for bit, including NaNs. At
+  φ = 90°, 180°, 270° across the configured 85°–92° angles and ten heights,
+  1140 valid cells have worst position **0.00205851 m** and raw time
+  **0.00686754 ns** at φ = 90°, θ = 89.2°, h = 3500 m. τ ratios range
+  0.99995386–1.00004274; wrong refusals and false accepts are zero. The
+  controls use independently traced azimuths with `atol_tau=1e-6`.
+* **Height interpolation — FAIL / unsupported.** Plan.md does not enumerate
+  individual between-height cases, so all nine upward and seven downward
+  adjacent-height midpoints were tested. Every query raises `ValueError`:
+  e.g. upward θ = 85°, h = 4250 m between 3500 and 5000 m; downward
+  θ = 91.5°, h = 125 m between 0 and 250 m. No error magnitude is available
+  because neither lookup implements height interpolation.
+* **Direction — PASS on sampled stored-height controls.** Worst error is
+  **0.0261002 µrad**, in the production model at φ = 0°, θ = 91.125°,
+  h = 80000 m, below the 1 µrad gate. The primary-model maximum is
+  0.000323367 µrad at φ = 90°, θ = 89.2°, h = 3500 m. The table includes the existing broad-angle φ=0 controls,
+  the three new upward azimuths, the valid downward cases from the 400 × 8
+  grid, and the production-model controls. Downward
+  worst is 3.41978e-7 µrad at θ = 90.41353383458646°, h = 2900 m. At
+  1000 downward nodes the sampled maximum position and raw time errors are
+  9.42810e-6 m and 3.14611e-5 ns at 91.60401002506265° / 0 m; τ ratios
+  are 0.999999938–1.000000034, with zero reachability mismatches. The two
+  M4b-2i worst-cell errors reproduce exactly on the rebuilt downward table.
+
+The previously skipped C++ comparison used a fresh dump from the installed
+binary, with 12000 nodes and 32 probes. The full suite reports **117 passed**.
+
+* **Production model / M3b — FAIL for same-model absolute gates; fixed-endpoint
+  comparison reported.** The 1000-node-per-piece production table was
+  compared against independent same-model controls at all 100 planned θ
+  values and the two M3b angles (φ = 0°, ten heights; 990 valid cells).
+  The worst position error is **0.167109 m** and worst raw time error is
+  **0.547385 ns**, both at θ = 91.125°, h = 119900 m. Position fails in
+  84 cells and raw time fails in 45; τ ranges 0.9988416–1.0003107, with
+  zero wrong refusals and false accepts. These are measured differences
+  against the production RK control; the stepped production atmosphere has
+  a previously documented control floor, so this test does not isolate which
+  component causes each error.
+
+  On the 20 planned M3b cases, the original primary table and production
+  control differ by up to **61.9014 m** and **206.493 ns raw** at 91° /
+  3500 m. These same-angle rays reach different endpoints. The separately
+  retained M3b fixed-endpoint Fermat comparison reaches **37.5379 ps** in
+  magnitude at 91° / 30000 m (integral method 37.4566 ps); these model
+  differences are report-only and the raw same-angle number is not a
+  fixed-endpoint timing delay.
+
+Tracked measurements: `M4b2k_identity.csv`, `M4b2k_upward_phi.csv`,
+`M4b2k_height.csv`, `M4b2k_downward.csv`, `M4b2k_direction.csv`,
+`M4b2k_production.csv`, and `M4b2k_m3b.csv`. Temporary table and control
+caches can be regenerated with `scripts/m4b2k_prepare.py`; scoring uses
+`scripts/m4b2k_checks.py`. M4 remains partial and M2c was not started.
