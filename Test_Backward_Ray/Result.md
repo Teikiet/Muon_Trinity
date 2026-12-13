@@ -1716,3 +1716,85 @@ The full test suite passed **124 tests**, including C++ comparisons. No new
 angular resolution or correction-table rebuild was performed. The frozen
 upward arrays, earlier downward order failures and separate M3b comparison
 remain unchanged; M4 remains partial.
+
+### M4b-2q: full independent production grid
+
+The rebuilt 2p production arrays are retained as
+`results/M4b2q_production_2000.npz`, SHA-256
+`32c093d8ff7ba70c7e739918ea8cf20b94ec87d512827f6028f9a7d633e8f6ed`.
+They contain two float64 arrays, direct and grazing, each shaped (2000, 10, 4):
+2000 endpoint-inclusive nodes per angular piece, ten original production
+heights, Φ/L/Lopt/τ, observer 2944 m, wavelength 400 nm, and the 10 m
+log-linear production atmosphere. `M4b2q_configuration.csv` records the
+height list and atmosphere/extinction input checksums. These are separate
+retained production arrays, not replacements for the frozen primary arrays.
+
+All **990** valid original production cells now have independent radial
+quadrature references. The 66 results from 2p were reused; 95 additional
+zenith sweeps supplied the remaining 924 cells, reusing each sweep across its
+requested heights. Quadrature is split at production 10 m knots, with
+50-digit arithmetic and 6/8-point convergence checks (higher order when
+needed). The maximum recorded reference-rule difference across the grid is
+2.85e-7 m / 9.33e-7 ns. The smallest distance of any compared position error
+to its gate is 1.19e-5 m, and of any time error to its gate is 0.01259 ns,
+so the measured reference stability does not change the classifications.
+
+| Branch | Valid cells | Official position / raw-time failures | Table vs reference position / raw-time failures | RK vs reference position / raw-time failures |
+|---|---:|---:|---:|---:|
+| Direct | 880 | 13 / 0 | **0 / 0** | 13 / 0 |
+| Grazing | 110 | 53 / 6 | **52 / 10** | 7 / 0 |
+
+The table-versus-reference position failures span **3500–119900 m**, with
+5–6 of 11 grazing angles failing at each height; one grazing angle fails the
+raw-time gate at each height. `M4b2q_by_branch_height.csv` gives every
+height and both branches, with official counts alongside table/reference and
+RK/reference counts. `M4b2q_full_grid.csv` contains the individual scores,
+while `M4b2q_references.csv` retains the reference values and source/stability.
+The worst table-versus-reference result is **0.0453931 m / 0.148693 ns** at
+91° / 119900 m on the grazing branch. The worst RK-versus-reference position
+is 0.0267381 m and time is 0.0874104 ns, both at 86.225° / 119900 m on the
+direct branch. Official τ, direction, false-accept and wrong-refusal results
+remain as recorded in 2p; no gates or old scores were changed.
+
+At the requested **91° / 3500 m** grazing cell, the existing lookup uses nodes
+1144–1147. Signed position components below use the common Earth-frame x/z
+axes in metres; signed raw time is table-minus-independent-reference in ns.
+
+| Evaluation | Δx | Δz | Position magnitude | Signed raw time |
+|---|---:|---:|---:|---:|
+| Stored-node lookup | +0.002017842 | −0.044440160 | 0.044485948 | −0.148384687 |
+| Same lookup, independent node values | +0.001983088 | −0.043674749 | 0.043719748 | −0.145829187 |
+| Builder direct quadrature at query | +0.001253531 | −0.027607285 | 0.027635729 | −0.092180009 |
+| Independent query reference | 0 | 0 | 0 | 0 |
+
+Both the query quadrature and the reference-node lookup fail the 1 cm position
+gate; the latter also fails raw time. The independently evaluated nodes and
+stability checks are in `M4b2q_case91_nodes.csv`, and signed results are in
+`M4b2q_case91_decomposition.csv`.
+
+The worst independently confirmed table cell, **91° / 119900 m**, uses the
+same grazing nodes 1144–1147. Its signed decomposition is:
+
+| Evaluation | Δx (m) | Δz (m) | Position magnitude (m) | Signed raw time (ns) |
+|---|---:|---:|---:|---:|
+| Stored-node lookup | +0.009840443 | −0.044313659 | 0.045393113 | −0.148693349 |
+| Same lookup, independent node values | +0.009650775 | −0.043459540 | 0.044518188 | −0.145829537 |
+| Builder direct quadrature at query | +0.006120874 | −0.027563628 | 0.028235061 | −0.092488200 |
+| Independent query reference | 0 | 0 | 0 | 0 |
+
+The direct calculation already misses the position gate, and replacing the
+four node values with independent references still leaves the intended
+interpolation above both position and raw-time gates. The same result holds
+at the requested 3500 m cell. Under the prescribed stop rule no correction,
+resolution sweep or grid rescore was made: a design change is needed to make
+the production grazing representation meet the existing gates. The affected
+sampled branch is grazing, with **52 position and 10 raw-time**
+table-versus-reference failures across 3500–119900 m; these counts measure
+the existing table, not formula-only node substitutions at every cell.
+`M4b2q_worst_nodes.csv` and `M4b2q_worst_decomposition.csv` retain the worst
+cell's values and reference convergence.
+
+The full test suite passed **124 tests**, including the C++ comparisons. The
+2o review patch is attached separately from the repository. The frozen upward
+arrays and recorded downward order failures remain unchanged, so M4 remains
+partial; M2c was not started.

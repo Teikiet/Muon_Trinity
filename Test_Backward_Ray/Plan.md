@@ -426,3 +426,13 @@ the straight-ray interpolation remainder is only tens of nanometres and
 2000-node-per-piece configuration was rebuilt and exactly reproduced the two
 2n saved scores. The full grid has 66 official position and six raw-time
 failures; independent-reference classifications are in Result.md. The original downward order failures remain.
+
+### M4b-2q: full independent production grid
+
+The retained 2000-node production arrays and configuration are recorded with
+SHA-256 in the 2q artifacts. Independent references now cover all 990 valid
+cells. Relative to those references, the direct branch has no table position
+or time failures; the grazing branch has 52 position and 10 raw-time failures
+across 3500–119900 m. At 91° / 3500 m, replacing stored nodes with independent
+values still fails the original formula's gates. The worst-cell decomposition
+and final decision are in Result.md; the recorded downward order failures remain.
