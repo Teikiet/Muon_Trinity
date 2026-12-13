@@ -395,3 +395,25 @@ candidate passes the named 91.125° / 119900 m cell but fails position at
 same case (0.0140777 m versus 0.01 m). The bounded experiment stops; the
 original arrays and order record remain unchanged.
 See Result.md for the final decision.
+
+### M4b-2o: one-plane spherical correction design
+
+For each observer height, wavelength band and atmosphere, the proposed table
+would trace each zenith once in a single vertical plane, keep inward and
+outward shell crossings distinct, reuse the trace at every crossed production
+height, and rotate position and direction to compass azimuth. At a known
+height, it would interpolate the angular displacement on the shell and the
+geometric and optical path differences from a same-branch straight ray, using
+the existing four-point angular grid. Direction follows the refracted optical
+invariant and branch sign; absorption and derivative outputs are retained,
+and the time gate uses the full raw optical path. A missing matching straight
+crossing at the query or any stencil node falls back to the existing refracted
+lookup; physical reachability and ground/out-of-range decisions remain those
+of that lookup. The candidate stays separate from frozen data.
+
+The required inexpensive two-cell test failed at the first grazing cell, so
+no full correction-table build or one-plane trace production was authorized by
+the stop rule. The experimental adapter implements the outward stored-height
+case used in that test; other branches and between-height correction use the
+refracted fallback and remain unvalidated. The 2n production resolution
+candidates are closed. M4 remains partial; see Result.md.

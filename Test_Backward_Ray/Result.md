@@ -1575,3 +1575,71 @@ the table or control. `M4b2n_cells_2000.csv`, `M4b2n_cells_4000.csv` and
 adopted, and the frozen primary upward arrays, original convergence record,
 M3b comparison and thresholds are unchanged. M4 stays partial. The full test
 suite reports **120 passed**, including the C++ comparisons.
+
+### M4b-2o: one-plane spherical correction, early decision
+
+The planned design traces each zenith once per observer height, wavelength and
+atmosphere in one Earth-centred vertical plane, records inward and outward
+crossings separately, reuses a trace at every shell, and rotates the results to
+azimuth. At lookup it adds interpolated angular, geometric-path and optical-path
+corrections to the matching straight ray, recovers direction from the optical
+invariant with the proper radial sign, preserves τ and derivative outputs,
+and scores full raw time. If the query or any stencil node lacks a matching
+straight crossing, the refracted lookup is the fallback and its physical
+ground/reachability decisions remain authoritative.
+
+The existing table builder already omits azimuth from the stored arrays and
+rotates at lookup, but calls quadrature separately per angular node and height:
+**20000 node-height quadrature calls** for the 1000-node-per-piece, ten-height
+production build (1999 distinct angular directions including the shared join).
+It makes no RK traces. The existing control generator instead performs **10000
+RK traces** for 100 zeniths × 100 azimuths per atmosphere and reuses each trace
+for ten heights. A one-plane control generation would need **100 traces** for
+that grid, a 100-fold azimuth reduction; that is a design projection, not a
+measured new build. The two-cell test reused existing production nodes and
+controls, performed **zero new RK traces**, made 80 temporary 4-node setup
+quadrature calls, and ran two high-precision broad-angle quadrature passes.
+See `M4b2o_trace_counts.csv`.
+
+The candidate is a separate, read-only adapter on the existing production
+nodes. For the two stored-height outward queries it subtracts the straight-ray
+shell angle and path from the selected four node quantities, interpolates the
+correction with the original angular coordinate and `lagrange4`, then adds the
+query's straight-ray value. It leaves τ and other existing outputs intact and
+recovers direction from the production invariant. Neither query needed a
+straight-ray fallback. This is the inexpensive experiment, not a completed
+one-plane correction-table build; downward and between-height correction
+currently use the original refracted fallback and were not fully validated.
+
+| θ / height | Actual branch | Original vs independent reference: position / raw time | Correction vs independent reference: position / raw time | Correction vs official RK: position / raw time |
+|---|---|---|---|---|
+| 91.125° / 119900 m | grazing | 0.163517713 m / 0.535620366 ns | 0.163517632 m / 0.535620099 ns | **0.167109288 m / 0.547384607 ns** |
+| 79.630976314° / 80000 m | direct | 0.000136928 m / 0.000440233 ns | 0.0000635823 m / 0.000197119 ns | **0.014085231 m / 0.045664880 ns** |
+
+Both correction lookups fail the unchanged **official** 0.01 m position gate;
+the first also fails raw |Δt| < 0.1 ns against both references. At 91.125° the
+correction changes the reference position error by only 8.09e-8 m, so the
+existing large interpolation discrepancy remains. The exact residual cause
+beyond the previously recorded 2m formula/node decomposition is not established
+by this test. At 79.630976314°, the independent quadrature places the official
+RK control **0.014021649 m** and **0.0454678 ns** from the reference. The
+correction itself passes the position/time limits against that reference, but
+the official comparison fails position and remains a failure. `M4b2o_decision.csv`
+contains component errors, τ ratios and direction scores; independent
+broad-angle results and 6/8-point stability are in `M4b2o_broad_reference.csv`,
+while the 91.125° reference is the saved 2l result.
+
+The 79.630976314° query uses the **direct**, not grazing, branch. Its actual
+2n stencils were 278–281 at 1000 nodes, 557–560 at 2000 and 1115–1118 at
+4000, because those candidate builds increased **both** pieces. Increasing
+only the grazing-piece resolution would not change its direct stencil. Exact
+coordinates are in `M4b2o_stencils.csv`.
+
+Because the cheap test fails, no full correction build, one-plane production
+run, full-grid comparison, speed measurement, between-height/directional
+validation, or new order run was made. The historical downward order failures
+remain. The primary arrays and the original angular grid and gates are
+unchanged; M4 remains partial. Four new regression tests cover straight-shell
+geometry, distinct crossing branches, rotation and missing-crossing fallback.
+
+The full suite reports **124 passed**, including the C++ comparison tests.

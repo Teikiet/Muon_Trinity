@@ -1,0 +1,5 @@
+scope,observer_m,wavelength_nm,atmosphere,zeniths_or_nodes,azimuths,heights,rk_trace_calls,quadrature_node_height_calls,notes
+2k_production_builder,2944,400,production,1999,1,10,0,20000,1000 nodes per piece; common 90-degree join counted once among distinct angles
+planned_production_control_grid,2944,400,production,100,100,10,10000,0,existing control generator traces each azimuth and reuses all heights
+one_plane_control_design,2944,400,production,100,1,10,100,0,planned counts only; rotate each trace and keep crossing branches distinct
+2o_two_cell_decision,2944,400,production,2,1,2,0,80,existing nodes and controls reused; temporary 4-node constructor does 80 setup quadratures; two broad-angle high-precision passes are separate
