@@ -344,3 +344,12 @@ lookup errors are 4.402831 and 1.094409 µm, order 2.00828, with a revised
 floor of 4.59604e-10 m. Stop; the remaining control sweep and later M4
 stages are pending. The table, upward branch and thresholds are unchanged.
 See Result.md for independent-control validation and the stencil comparison.
+
+### M4b-2j: centered-stencil early exit
+
+The centered stencil differs from the existing one at every checked
+resolution for both rays. The first centered lookup fails the unchanged
+500→1000 order gate at 2500 m, 90.98997493734336°: errors 1.556428 and
+0.633520 µm, floor 0.000459604 µm, order 1.29678. The experiment stops
+there; the production lookup and remaining stages are unchanged. See
+Result.md.

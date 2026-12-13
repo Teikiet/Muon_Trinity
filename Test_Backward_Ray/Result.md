@@ -1343,3 +1343,32 @@ the stop rule no full control sweep or later M4 stages were run. Files
 `M4b2i_validation.csv`, `M4b2i_reference_angles.csv`, `M4b2i_floors.csv`,
 `M4b2i_decision_cells.csv` and `M4b2i_decision_orders.csv` contain the
 measurements. No lookup, table, variable or threshold was changed.
+
+### M4b-2j: centered-stencil experiment
+
+The cached M4b-2i tables and controls were reused. Indices are zero-based;
+the proposed centered rule uses i−1 through i+2 for a query between i and
+i+1, shifted inward at an edge.
+
+| Height | Nodes | Existing indices | Centered indices |
+|---:|---:|---|---|
+| 2500 m | 500 | 180–183 | 179–182 |
+| 2500 m | 1000 | 360–363 | 359–362 |
+| 2500 m | 2000 | 721–724 | 720–723 |
+| 2900 m | 500 | 152–155 | 151–154 |
+| 2900 m | 1000 | 304–307 | 303–306 |
+| 2900 m | 2000 | 609–612 | 608–611 |
+
+The experimental centered function was substituted only during the existing
+`DownwardTable.lookup` call, preserving the same four-point Lagrange formula,
+lookup quantities and official scoring. At 2500 m, θ = 90.98997493734336°,
+the 500- and 1000-node position errors were **1.556428 µm** and **0.633520
+µm**. The saved floor was **0.000459604 µm**; the measured order was
+**1.29678**, below 3. Both comparisons are above 5× the floor. The raw time
+errors were below 0.1 ns and τ ratios within 0.99–1.01; both lookups were
+valid. Detailed indices, errors and classifications are tracked in
+`M4b2j_stencils.csv`, `M4b2j_cells.csv` and `M4b2j_orders.csv`.
+
+Per the early exit, the second ray was not scored with the centered rule,
+and no dense sweep, further tracer experiments or later M4 stages were run.
+The production lookup, table, grid, upward branch and gates were not changed.

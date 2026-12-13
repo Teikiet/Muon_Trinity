@@ -1,0 +1,2 @@
+h_asl_m,theta_deg,from_nodes,to_nodes,previous_error_m,error_m,floor_m,classification,order
+2500.0,90.98997493734336,500,1000,1.5564282985122997e-06,6.335201525341414e-07,4.5960374817375793e-10,fail,1.2967766983845446
