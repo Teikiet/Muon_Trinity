@@ -1855,3 +1855,106 @@ and M2c was not started.
 
 The full suite passed **126 tests**, including the new rotation, segment
 combination, cache reuse and branch pass-through regressions.
+
+### M4b-2s: complete split-candidate validation
+
+The 2r early stop was lifted. The candidate was evaluated using the retained
+2q 2000-node arrays on **110 grazing and 880 direct valid cells**, plus all
+**30 original refusal cases**. The direct results match the original lookup
+bit for bit in all 880 cases; the 30 refusals agree, with zero false accepts
+or wrong refusals. Tests of the existing primary downward branch for below-observer emission, a
+physically reachable ray whose formal perigee is 21.8 km below ground, and
+ground/out-of-range refusals preserve the original behavior (`M4b2s_branch_checks.csv`).
+
+| Comparison | Branch | Position failures | Raw-time failures | τ failures | Direction failures |
+|---|---|---:|---:|---:|---:|
+| Cached independent quadrature | grazing | **0** | **0** | **0** | **0** |
+| Cached independent quadrature | direct | **0** | **0** | **0** | **0** |
+| Original official RK | grazing | 7 | 0 | 0 | 0 |
+| Original official RK | direct | 13 | 0 | 0 | 0 |
+
+The 2q grazing table had **52 independent position and 10 raw-time failures**;
+the split candidate has zero of either on these 110 cells. Worst grazing
+independent position and raw time are **0.00162649 m / 0.00532699 ns** at
+90.075° / 119900 m; worst independent direction is 0.000250581 µrad there.
+Worst direct independent position and raw time are 0.000701483 m /
+0.00234005 ns at 89.9° / 3500 m. Against the original RK, the grazing worst
+position is 0.0192599 m at 91° / 119900 m; direct worst is 0.0267116 m at
+86.225° / 119900 m. Both branches pass τ and direction against that control.
+
+Since 2q retained Φ/position and optical path but not independent τ, an
+additional production-model radial quadrature generated τ for all 990 valid
+cells. Six- versus 16-point checks at 0°, 89.9°, 91° and 91.475° differ by
+at most **8.84e-9 absolute τ**. The maximum independent τ ratio deviation is
+1.3934e-8 on grazing and 8.6192e-9 on direct. Detailed values are in
+`M4b2s_tau_reference.csv`, `M4b2s_tau_validation.csv` and
+`M4b2s_tau_scores.csv`; scores and worst cases for all other metrics are in
+`M4b2s_sweep.csv` and `M4b2s_summary.csv`.
+
+On the same 110 grazing queries, the measured median lookup cost for a new
+zenith is **307305 µs split versus 307 µs original** (11 samples); for a
+subsequent height with the dip cached it is **439 µs split versus 242 µs
+original** (99 samples). This is an experimental Python measurement, not a
+production implementation benchmark; individual timing ranges are in
+`M4b2s_timing.csv`.
+
+The changed grazing calculation was also compared against the cached
+independent references at 500, 1000 and 2000 nodes. The worst position errors
+are **0.0215726, 0.00192735 and 0.00162649 m**, respectively; orders of the
+successive worst magnitudes are **3.485** and **0.245**. With a reference-rule
+stability floor by height, 78 individual 500→1000 comparisons and 91
+1000→2000 comparisons have measured order below 3, with 3 and 7 respectively
+at that floor. The reference-only floor does not establish all terms of the
+historical tolerance/tracer floor definition, so those per-cell classifications
+are provisional; the slow worst-error reduction itself remains a convergence
+blocker to resolve. All cells and orders are tracked in
+`M4b2s_convergence_cells.csv`, `M4b2s_convergence_orders.csv`, and
+`M4b2s_convergence_summary.csv`. The earlier downward order failures use an
+unchanged calculation and remain on record.
+
+The independent multiprecision production RK was extended to sample the same
+10 m production atmosphere and use multiprecision adaptive DP5 state and
+height-crossing landings. At the required starting cell, the initial tolerance
+missed cached quadrature by 17.52 mm / 0.05739 ns; a tighter run reduced that
+to **0.00741 mm / 0.0000243 ns**. Every distinct valid production zenith was
+then traced to all ten heights: **99 ray geometries / 990 crossings**; some
+rays required tighter retries. Each ray
+was accepted for rescoring only after every crossing agreed with cached
+independent position, optical-time and τ quadrature within 1 mm, 0.01 ns and
+1e-5 absolute τ; unsuccessful initial settings were retried more tightly.
+The worst accepted differences across the full set are **0.996993 mm** and
+**0.00331083 ns**, both at 88.325° / 30000 m, and **2.6591e-7 absolute τ**
+at 75.087296782° / 50000 m. The MP tracer's own ground test agrees for all
+three blocked zeniths (30 cases). The validation thresholds describe control
+credibility and do not replace any production gate.
+
+Rescoring the candidate against those validated MP crossings gives **zero
+position, raw-time, τ or direction failures on all 990 cells**. The worst
+grazing corrected-control differences are **0.00171939 m / 0.00569298 ns**
+at 90.075° / 50000 m; the worst direct values are 0.00100249 m / 0.00332888
+ns at 88.325° / 30000 m. The earlier 7 grazing and 13 direct **original
+official RK position failures remain recorded**, not rewritten as passes.
+`M4b2s_rk_start_validation.csv`, `M4b2s_mp_rk.csv`,
+`M4b2s_mp_refusals.csv`, `M4b2s_corrected_rk_scores.csv` and
+`M4b2s_corrected_rk_summary.csv` retain validation and rescoring details.
+
+After the MP sweep, the maximum MP-versus-quadrature position difference at
+each height was included alongside quadrature-rule stability as a **measured
+lower bound** on the per-height floor. The candidate table tolerance-pair term
+was not measured. Even with only these available terms, all 110 cells in each
+500→1000 and 1000→2000 comparison fall at or below 5× the corresponding floor.
+Using this conservative measured floor, the grazing order is **unmeasurable**,
+not a confirmed order failure or pass. The complete historical floor is not
+verified: its candidate tolerance-pair term was not measured, and validated
+RK runs used per-ray tolerance retries. The earlier reference-rule-only counts
+and raw worst-magnitude order above remain diagnostic. See
+`M4b2s_measured_floor.csv` and `M4b2s_convergence_measured_floor.csv`.
+
+**Verdict:** production absolute accuracy passes the independent quadrature
+and validated MP RK comparisons; the original official RK comparison still has
+20 position failures. New-zenith lookup cost is substantially higher, with no
+cost acceptance limit specified. M4 remains partial because floor-aware
+convergence of the changed grazing calculation is unmeasurable, the unchanged
+historical downward order failures remain, and a final all-gates review has
+not been earned. The candidate remains separate from frozen arrays; M2c was
+not started. The full suite passed **128 tests**.

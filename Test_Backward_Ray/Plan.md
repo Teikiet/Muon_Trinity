@@ -445,3 +445,12 @@ Both 91° cells pass against independent references, but the 119900 m cell
 fails the unchanged official position gate (0.019260 m versus 0.01 m). The
 prescribed stop therefore applies before the 110-cell grazing sweep; M4 stays
 partial and the recorded downward order failures remain. See Result.md.
+
+### M4b-2s: full split-candidate validation
+
+The split candidate was swept across the original production grid despite
+official failures. Independent quadrature passes position, raw time, τ and
+direction for all valid cells; the original RK reports 20 position failures.
+The changed grazing calculation has unmeasurable floor-aware convergence, and
+the historical downward order failures remain. Multiprecision RK control validation and
+corrected-control scoring are recorded in Result.md.

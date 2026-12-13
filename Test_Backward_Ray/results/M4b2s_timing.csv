@@ -1,0 +1,3 @@
+case,count,original_median_us,split_median_us,split_min_us,split_max_us
+new_zenith,11,306.89,307305.336,219132.223,1298841.829
+reused_zenith,99,242.19,439.243,420.399,784.505

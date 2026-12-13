@@ -1,0 +1,6 @@
+theta_deg,h_asl_m,case,formal_perigee_m,original_valid,original_status,split_valid,split_status,bit_identical
+95.0,0.0,reachable ground crossing before formal below-ground perigee,-21763.77858719509,True,valid,True,valid,True
+95.0,375.0,reachable below-observer midpoint,-21763.77858719509,True,valid,True,valid,True
+91.5,125.0,below-observer unreachable,367.61419820506126,False,unreachable,False,unreachable,True
+95.0,-1.0,source below ground,-21763.77858719509,False,ground-blocked,False,ground-blocked,True
+92.0,3500.0,upward ground-blocked,-1393.2851558309048,False,ground-blocked,False,ground-blocked,True

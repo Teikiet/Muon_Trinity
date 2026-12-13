@@ -1,0 +1,17 @@
+branch,source,metric,cells,failures,worst_value,worst_theta_deg,worst_h_asl_m
+direct,independent,position_m,880,0,0.000701482758342195482,89.9,3500.0
+direct,independent,raw_time_ns,880,0,0.00234004659213178156,89.9,3500.0
+direct,independent,direction_urad,880,0,0.00011004513993844238,89.9,3500.0
+direct,official,position_m,880,13,0.02671157246983724,86.225,119900.0
+direct,official,raw_time_ns,880,0,0.08732403390283329,86.225,119900.0
+direct,official,direction_urad,880,0,0.009434536818453404,79.630976314,80000.0
+direct,independent,tau_ratio_abs_deviation,880,0,8.619199132198219e-09,89.9,3500.0
+direct,official,tau_ratio_abs_deviation,880,0,0.0011583819956519914,0.0,3500.0
+grazing,independent,position_m,110,0,0.00162649075478055678,90.075,119900.0
+grazing,independent,raw_time_ns,110,0,0.00532698690807910572,90.075,119900.0
+grazing,independent,direction_urad,110,0,0.00025058015558354624,90.075,119900.0
+grazing,official,position_m,110,7,0.019259888796791864,91.0,119900.0
+grazing,official,raw_time_ns,110,0,0.06309257031756375,91.0,119900.0
+grazing,official,direction_urad,110,0,0.003477534739337874,91.0,30000.0
+grazing,independent,tau_ratio_abs_deviation,110,0,1.3933952325295706e-08,90.075,3500.0
+grazing,official,tau_ratio_abs_deviation,110,0,2.591319736788833e-06,90.075,50000.0
