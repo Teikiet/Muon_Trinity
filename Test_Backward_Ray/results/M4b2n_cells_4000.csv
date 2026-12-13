@@ -1,0 +1,3 @@
+nodes_per_piece,theta_deg,h_asl_m,control_valid,table_valid,table_status,wrong_refusal,false_accept,position_m,raw_time_ns,tau_ratio,direction_urad,passes,failed_metric,limit
+4000,91.125,119900.0,True,True,valid,False,False,0.0015141104100197412,0.004961325675837112,0.9999978610096208,0.0005534767436032868,True,,
+4000,79.630976314,80000.0,True,True,valid,False,False,0.014077684792523916,0.04563991662378719,0.9999819230579046,0.009433683972881463,False,position_m,<= 0.01 m

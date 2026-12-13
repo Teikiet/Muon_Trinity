@@ -386,3 +386,12 @@ cancel that approximation error. The standing frozen-array and angular-lookup
 constraints leave no in-scope correction established. A production-specific
 angular representation or resolution strategy must be chosen and assessed
 against the unchanged gates. M4 remains partial. See Result.md.
+
+### M4b-2n: bounded production-resolution experiment
+
+The production grazing branch used 1000 nodes per piece in 2m. The 2000-node
+candidate passes the named 91.125° / 119900 m cell but fails position at
+79.630976314° / 80000 m. The 4000-node candidate also fails position at the
+same case (0.0140777 m versus 0.01 m). The bounded experiment stops; the
+original arrays and order record remain unchanged.
+See Result.md for the final decision.

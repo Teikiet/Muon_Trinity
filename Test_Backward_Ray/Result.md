@@ -1538,3 +1538,40 @@ the present frozen angular lookup and arrays cannot pass this tested cell.
 The separate M3b fixed-endpoint comparison is unchanged. The recorded original
 downward order failures remain, so M4 stays partial and M2c was not started.
 The full test suite reports **120 passed**, including the C++ comparisons.
+
+### M4b-2n: production angular resolution
+
+The 2m configuration and cached production table both specify **N = 1000**
+nodes per angular piece. Candidates are separately built with the existing
+`BackwardTable` builder, production atmosphere, ten heights and unchanged
+lookup and gates. The old production position/time/τ/direction and reachability
+failure union contains **84 cells**. The same-model RK controls and original
+comparison cases are reused from 2k; no tracer or stencil investigation was
+performed. The previously frozen primary upward arrays and the recorded
+downward convergence results were not changed.
+
+At **2N = 2000** nodes per piece, the build took **456.201 s** and the table
+occupies **1.344 MB**. The first, requested cell (91.125°, 119900 m) passes
+with position **0.00659137 m**, raw time **0.0215889 ns**, τ ratio
+0.999997841 and direction error 0.000695268 µrad. The next tested cell,
+79.630976314° / 80000 m, has position **0.0140832 m**, exceeding the
+**0.01 m** limit; raw time there is 0.0456581 ns. The candidate is rejected
+and no further cells are scored at 2N. See `M4b2n_cells_2000.csv`.
+
+At **4N = 4000** nodes per piece, the build took **917.618 s** and the table
+occupies **2.688 MB**. The first requested cell passes with position
+**0.00151411 m**, raw time **0.00496133 ns**, τ ratio 0.999997861 and
+direction error 0.000553477 µrad. The next case, 79.630976314° / 80000 m,
+has position **0.0140777 m** against the **≤ 0.01 m** limit; raw time is
+0.0456399 ns, τ ratio 0.999981923 and direction error 0.00943368 µrad.
+This rejects 4N and triggers the prescribed stop.
+
+Neither candidate cleared the priority cases, so a full production comparison
+was not run and the 2k baseline of 84 position and 45 raw-time failures
+remains the last full-grid count. These results establish only the official
+comparison outcome; no attempt was made to assign the remaining difference to
+the table or control. `M4b2n_cells_2000.csv`, `M4b2n_cells_4000.csv` and
+`M4b2n_summary.csv` record the cases, decisions and costs. No candidate was
+adopted, and the frozen primary upward arrays, original convergence record,
+M3b comparison and thresholds are unchanged. M4 stays partial. The full test
+suite reports **120 passed**, including the C++ comparisons.
