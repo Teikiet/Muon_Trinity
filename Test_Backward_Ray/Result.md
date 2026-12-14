@@ -1958,3 +1958,72 @@ convergence of the changed grazing calculation is unmeasurable, the unchanged
 historical downward order failures remain, and a final all-gates review has
 not been earned. The candidate remains separate from frozen arrays; M2c was
 not started. The full suite passed **128 tests**.
+
+### M4c: measured split floor, original-RK attribution, and performance
+
+**Commands (reproducible from the retained 2000-node array):**
+
+```bash
+cd Test_Backward_Ray
+python3 scripts/m4c_convergence.py
+python3 scripts/m4c_failure_classification.py
+python3 scripts/m4c_benchmark.py
+```
+
+`m4c_convergence.py` rebuilds the experimental 500- and 1000-node arrays and
+loads the retained, checksummed 2000-node array.  The 2s `/tmp/m4b2k` cache was
+absent, so no untracked array was used.  Its pre-registered floor is
+`F_h=max(F_ref,h,F_candidate,h)`: `F_ref,h` is the existing maximum of
+MP-RK-versus-quadrature and quadrature-rule variation, while `F_candidate,h`
+is the maximum endpoint-position change over all eleven grazing zeniths when
+the candidate's accepted quadrature is replaced by a 64-decimal,
+32-point-per-panel calculation with identical production/extinction splits.
+The latter is **1.57–1.88 nm** across the ten heights, while the combined
+floor is **0.323–0.997 mm**, controlled entirely by `F_ref,h`.
+
+All **110** 500→1000 comparisons and all **110** 1000→2000 comparisons are
+at or below `5F_h`; every one is consequently **floor-limited**, with no
+reported observed order.  There are zero `converged` and zero `not converged`
+cells.  This makes the changed grazing convergence order measurable only in
+the sense that its explicit classification is now **unmeasurable/floor-limited**;
+it is not a convergence pass.  The cell-level results and floor components are
+`M4c_convergence_{cells,floors,orders}.csv`.
+
+The **20** original-RK position failures (13 direct, 7 grazing) were replayed
+with the original float64 `ExactTracer` settings (`atol_tau=1e-3`,
+`tol_radius_m=1e-4`) and compared directly to the validated MP-RK crossings.
+Every one is an **original-integrator error** under the pre-registered rule:
+the original RK is 10.507–22.934 mm from MP while the split candidate is
+0.041–0.863 mm from MP, hence passes the unchanged 10 mm gate.  No cell was
+classified as table-resolution limited or as a real candidate problem.
+Coordinates, branch direction, both errors, and replay evidence are retained
+in `M4c_original_rk_failure_classification.csv`.
+
+On this host and the same retained production arrays, the benchmark has five
+cold samples for each of 11 grazing zeniths and five cached samples for all
+110 grazing cells:
+
+| case | median | p95 | calls/s (median) |
+|---|---:|---:|---:|
+| original, new zenith | 207.345 µs | 224.555 µs | 4822.9 |
+| split, new zenith | 276.768 ms | 1187.654 ms | 3.61 |
+| original, cached zenith | 170.062 µs | 183.159 µs | 5880.2 |
+| split, cached zenith | 370.750 µs | 386.443 µs | 2697.2 |
+
+The cold split cost is dominated by the high-precision perigee/dip quadrature
+and its production/extinction panel splits; cached calls are dominated by the
+ordinary direct lookup plus reconstruction.  No typical
+`muon_cherenkov_3d` output containing a photon-bunch count is available in
+this checkout, so a total-runtime increment cannot be estimated without
+inventing an input count.  The available logs are CORSIKA-7-style records,
+not the requested application output.  **Proposed for reviewer approval, not
+adopted:** require p95 ≤1 ms per lookup for any candidate used in a
+per-photon-bunch path, and prohibit a cold (new-zenith) integration in that
+path.  The current experimental candidate fails the proposed cold limit by
+about three orders of magnitude.
+
+**M4 remains partial.**  Its outstanding blockers are the floor-limited
+changed-grazing convergence (no demonstrated order ≥3), the historical
+unchanged downward order failures (2.008 and 2.459), and an unapproved,
+currently failed practical performance requirement.  The frozen arrays and
+the candidate implementation are unchanged; M2c was not started.

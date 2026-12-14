@@ -454,3 +454,47 @@ direction for all valid cells; the original RK reports 20 position failures.
 The changed grazing calculation has unmeasurable floor-aware convergence, and
 the historical downward order failures remain. Multiprecision RK control validation and
 corrected-control scoring are recorded in Result.md.
+
+### M4c: pre-registered grazing convergence floor and classification
+
+This stage does not alter the frozen arrays or `tbr/grazing_split.py`.  It
+measures the missing candidate term in the existing height-dependent
+convergence floor before rescoring the 500/1000/2000 split experiment.  For
+each production height `h`, define
+
+`F_h = max(F_ref,h, F_candidate,h)`,
+
+where `F_ref,h` is the already-measured maximum of MP-RK-versus-independent
+quadrature and quadrature-rule variation, and `F_candidate,h` is the maximum
+*endpoint position* change caused by the following independently repeated
+evaluation of the dipping segment for every one of the 11 grazing zeniths:
+the candidate's accepted 50-decimal-point quadrature is compared with a
+64-decimal, 32-point-per-panel evaluation using the same production and
+extinction knot splitting.  The direct complement is held fixed.  This is a
+precision/quadrature variation of the changed calculation, rather than an
+assumed epsilon.  It is intentionally a floor estimate, not an accuracy gate.
+
+For each 500->1000 and 1000->2000 pair, use the standing `5 F_h` eligibility
+rule.  If either absolute position error is at or below `5 F_h`, report
+`floor-limited` and no order.  Otherwise report
+`p = log2(error_old/error_new)`: `converged` for `p >= 3`, `not converged` for
+`p < 3`.  The position, raw-time, tau, direction, reachability, and original
+convergence criteria are unchanged; this protocol only makes explicit the
+previously missing measured floor component.  The run writes new M4c CSVs and
+does not overwrite M4b-2s artifacts.
+
+The existing 20 original-RK position mismatches will be recorded cell by cell.
+Their classification requires both the original-control-versus-validated-MP
+position difference and the split-candidate-versus-validated-MP score.  A
+cell is called an original-integrator error only when the latter passes the
+unchanged 1 cm gate and the former fails it; otherwise it remains unresolved
+unless a separately recorded resolution experiment supplies evidence.  No
+failure is reclassified from a numerical hunch.
+
+The performance run will time the same cached production arrays and the 110
+grazing inputs, separating first use of a zenith from a cached reuse.  It will
+record median and p95 wall-clock time and calls/s.  It will report—not
+adopt—a proposed acceptance limit.  Runtime extrapolation may use only
+photon-bunch counts measured from a named `muon_cherenkov_3d` output; if none
+is available, it will explicitly be reported as unavailable rather than
+invented.
