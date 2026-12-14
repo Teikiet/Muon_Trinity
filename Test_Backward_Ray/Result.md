@@ -2027,3 +2027,83 @@ changed-grazing convergence (no demonstrated order ≥3), the historical
 unchanged downward order failures (2.008 and 2.459), and an unapproved,
 currently failed practical performance requirement.  The frozen arrays and
 the candidate implementation are unchanged; M2c was not started.
+
+### M4d: dependency, skip audit and cache-key workload
+
+`env/requirements.txt` pins `mpmath==1.3.0`, the version used in M4c. A
+fresh Python 3.13 virtual environment installed the complete requirements;
+the focused multiprecision tests passed **4/4**:
+
+```bash
+cd Test_Backward_Ray
+python3 -m venv /tmp/tbr_m4d_venv
+/tmp/tbr_m4d_venv/bin/pip install -r env/requirements.txt
+/tmp/tbr_m4d_venv/bin/python -m pytest -q tests/test_m4b2i_mp_rk.py tests/test_m4b2s_mp_production.py
+```
+
+The CHPC `abstable_MODTRAN_new.dat` was present. `pytest -q -rs` gave
+**126 passed, 4 skipped**. Each skip below is in the baseline at `43faa5c`;
+the reason is the missing ephemeral C++ dump `/tmp/tbr/ri_dump.txt`, not the
+extinction data. This is an environment prerequisite, not evidence of a test
+regression. The earlier 128-pass run had a dump. M4c also added two tests.
+With the fresh dump, the full suite reported **130 passed in 66.36 s**.
+
+| Skipped test in `tests/test_atmosphere_vs_cpp.py` | Reason |
+|---|---|
+| `test_seal_reproduces_the_cpp_constants` | missing C++ dump |
+| `test_altitude_nodes_match_exactly` | missing C++ dump |
+| `test_ln_n_nodes_match` | missing C++ dump |
+| `test_probe_values_match` | missing C++ dump |
+
+Reproduce the skip audit and generate a fresh dump with:
+
+```bash
+pytest -q -rs
+bash scripts/dump_cpp_table.sh /tmp/tbr_m4d_dump.txt
+TBR_DUMP=/tmp/tbr_m4d_dump.txt pytest -q -rs
+```
+
+The geometry-table production call passes each photon's emission position and
+direction to `CurvedRayTable::trace` (`Cherenkov.inl`, near line 3095). The
+experimental Python `GrazingSplit` caches only `production_dip` in a
+per-instance `functools.lru_cache(maxsize=512)`, keyed by the exact Python
+float zenith in degrees. There is no angular quantization or binning: nearby
+but unequal floats do not share an entry; LRU evicts after 512 keys. Heights
+and azimuths share a dip for the same zenith. Direct, invalid and
+below-observer queries return before the dip cache, as do cases whose
+complementary lookup is invalid. The existing C++ per-photon direction is an
+emission direction, not automatically the observer launch angle required by
+the backward split lookup.
+
+The installed `muon_cherenkov_3d` dump run at 100 GeV, 30° and seed 1
+completed in 17.703 s but its output `cherenkov_hits.csv` contained only a
+header, so it supplies no shower directions. A reproducible **proxy** uses
+425 detector-frame photon direction records in the existing
+`Muon_pid13_E1e4_R1` vertical chain log. `scripts/m4d_cache_replay.py` reverses
+each normalized vector and synthetically rotates the vertical axis by 0° or
+91°, then applies the same exact-float 512-entry LRU rule to angles above 90°.
+This is not a real grazing shower or a validated observer-launch transform;
+it ignores height, ground/refusal checks, and the difference between recorded
+detector hits and all attempted production lookups. Input directions were
+printed at limited precision. Counts are a cache sensitivity illustration,
+not a shower runtime prediction. Run `python3 scripts/m4d_cache_replay.py`;
+the result is `results/M4d_cache_proxy.csv`.
+
+| proxy | recorded directions | >90° keys / distinct | cold / cached | median-time sum | sum of per-call p95s |
+|---|---:|---:|---:|---:|---:|
+| vertical | 425 | 0 / 0 | 0 / 0 | 0 s | 0 s |
+| synthetic 91° | 425 | 342 / 342 | 342 / 0 | 94.6656 s | 406.296 s |
+
+Arithmetic uses `cold*0.2768 + cached*0.0003708` seconds for the sum
+of per-call medians, and `cold*1.188 + cached*0.0003864` for the sum of
+per-call p95s. The latter is not the p95 of shower runtime. Remaining 83
+synthetic directions are direct and excluded from the dip-only totals.
+
+**Proposed, not adopted:** target no more than 1 ms p95 per attempted
+per-bunch lookup, including cache misses. This would limit 342 such calls to
+0.342 s under the same per-call p95 sum scenario; the proxy's cold scenario
+is 406.296 s. This is a provisional engineering budget, not a measured shower
+overhead or an accepted M4 gate. A real run with recorded observer-launch
+directions and attempted-lookup counts is required to set a defensible
+shower-level budget. The grazing and historical downward convergence statuses
+remain unchanged.

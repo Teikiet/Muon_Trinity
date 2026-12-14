@@ -498,3 +498,22 @@ adopt—a proposed acceptance limit.  Runtime extrapolation may use only
 photon-bunch counts measured from a named `muon_cherenkov_3d` output; if none
 is available, it will explicitly be reported as unavailable rather than
 invented.
+
+### M4d: requirements, skip audit and cache workload
+
+Pin mpmath 1.3.0, the version used for the existing MP controls, and check the
+focused multiprecision tests in a clean virtual environment. Run the full
+suite with `pytest -rs` and the CHPC extinction data; enumerate skips and
+compare the skipped tests with the baseline at `43faa5c`. If the C++ dump is
+absent, preserve the skip and identify the missing external prerequisite.
+
+Inspect the production call and the split adapter's actual LRU key and replay
+available measured shower directions through an instrumented equivalent of the
+cache. Record provenance, coordinate assumptions, valid branch eligibility,
+counts and limitations. Use the already measured M4c times: 276.8 ms cold and
+0.3708 ms cached (medians), and 1.188 s cold and 0.3864 ms cached (p95).
+The sum of individual p95 times is a workload scenario, not a measured shower
+p95. State whether directions are true observer-launch angles; never infer
+that detector-frame directions are interchangeable with them. No new pass or
+fail threshold is introduced. Propose a performance budget based on the
+measured workload, subject to reviewer approval.

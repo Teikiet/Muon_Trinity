@@ -1,0 +1,3 @@
+scenario,recorded_directions,eligible_proxy_lookups,distinct_exact_float_keys,cold,cached,median_lookup_seconds,sum_p95_call_seconds,caveat
+vertical_proxy,425,0,0,0,0,0.0,0.0,rotated detector-frame proxy; no ground or height selection; not a shower prediction
+grazing_proxy,425,342,342,342,0,94.6656,406.296,rotated detector-frame proxy; no ground or height selection; not a shower prediction
