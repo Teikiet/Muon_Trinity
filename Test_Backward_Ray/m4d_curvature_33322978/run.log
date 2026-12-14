@@ -1,0 +1,269 @@
+[corsika:info    (muon_cherenkov_3d.cpp:898)] Please cite the following papers when using CORSIKA 8:
+ - "Towards a Next Generation of CORSIKA: A Framework for the Simulation of Particle Cascades in Astroparticle Physics", Comput. Softw. Big Sci. 3 (2019) 2, https://doi.org/10.1007/s41781-018-0013-0
+ - "Simulating radio emission from particle cascades with CORSIKA 8", Astropart. Phys. 166 (2025) 103072, https://doi.org/10.1016/j.astropartphys.2024.103072
+[corsika:info    (muon_cherenkov_3d.cpp:1469)] Cherenkov wavelength range: 300-900 nm
+[corsika:info    (muon_cherenkov_3d.cpp:881)] random seed 1
+[corsika:info    (CorsikaData.inl:28)] opening data file=/uufs/chpc.utah.edu/common/home/u1520754/corsika/modules/data/GeoMag/WMM.COF
+[corsika:info    (GeomagneticModel.inl:74)] Reading WMM input data format.
+[corsika:info    (muon_cherenkov_3d.cpp:1496)] Building atmosphere from table "/uufs/chpc.utah.edu/common/home/soldin-group1/software/corsika-78010/bernlohr/atmprof6.dat"
+[corsika:info    (muon_cherenkov_3d.cpp:1502)] Atmosphere table: 50 altitude nodes, valid up to 120000 m above sea level
+[corsika:info    (muon_cherenkov_3d.cpp:1653)] Injection sphere intersections: t_near=-1469552.8571568173 m, t_far=1024657.9819369642 m -> using the FAR one (t=1024657.9819369642 m, zenith=87.99999999999999 deg); injection altitude=119990.00000000093 m
+[corsika:info    (muon_cherenkov_3d.cpp:1751)] Writing Cherenkov hits to CSV: /uufs/chpc.utah.edu/common/home/u1520754/Muon_Trinity/Test_Backward_Ray/m4d_curvature_33322978/cherenkov_hits.csv
+[corsika:info    (muon_cherenkov_3d.cpp:1985)] Loaded 50 atmosphere data points from '/uufs/chpc.utah.edu/common/home/soldin-group1/software/corsika-78010/bernlohr/atmprof6.dat'
+[corsika:info    (muon_cherenkov_3d.cpp:1987)]   Altitude range: 0.00 - 120.00 km
+[corsika:info    (muon_cherenkov_3d.cpp:1988)]   n-1 range: 2.823200e-04 - 5.673400e-12
+[corsika:info    (muon_cherenkov_3d.cpp:1990)]   Using cubic spline interpolation for smooth refractive index
+[corsika:info    (muon_cherenkov_3d.cpp:2051)] Created high-resolution lookup table with 12000 points (step=0.01 km)
+[corsika:info    (muon_cherenkov_3d.cpp:2053)]   Refractive index precision: better than 1e-6
+[corsika:info    (muon_cherenkov_3d.cpp:2150)] Refractive-index table: 12000 nodes, z=[6371000, 6490990] m
+[CherenkovProcess:info    (Cherenkov.inl:238)] Cherenkov closed-form timing ENABLED (table nodes=12000, separability grid 4x4, maxDet=2.721e-20, scale=3.366e-08)
+[CherenkovProcess:info    (Cherenkov.inl:267)] CherenkovProcess initialized: n=1.0003, lambda=[300,900] nm, groundZ=6373944 m, earthRadius=6371000 m, mode=Telescope, absorption=off
+[CherenkovProcess:info    (Cherenkov.inl:273)] Telescope surface: position=(0, 0, 6373944) m, radius=15 m, azimuth=4.7124 rad, zenith=1.5359 rad
+[corsika:info    (muon_cherenkov_3d.cpp:2229)] Cherenkov grazing rejection band: 400 m (rays nearer their apparent horizon are traced exactly, keeping the table tau)
+[corsika:info    (muon_cherenkov_3d.cpp:2291)] Cherenkov plane table (Plan B): off -- graded h axis (hBreak 200 m, dhLo 0.5 m, tail ratio 1.08, hMax 95000 m), graded mu axis (muLo 1e-09, muBreak 0.03, dMuLo 0.0003, ratio 1.12) | serveMaxH 200 m, rejectGate 600 m, scan window 2.5x | one table per pointing; a photon the table cannot reconstruct is re-traced EXACTLY (never the shell continuation).
+[corsika:info    (muon_cherenkov_3d.cpp:2314)] Cherenkov plane-back step: off (budget 0.001 m) -- how a REFUSED telescope-plane continuation may be answered: step (one curvature-corrected step), hybrid (certified backward walk from the table's own sphere state), auto (pre-cut then hybrid then step), diag (measure only, serve nothing). Off keeps the exact tracer.
+[corsika:info    (muon_cherenkov_3d.cpp:2332)] Cherenkov fast timing: on
+[corsika:info    (muon_cherenkov_3d.cpp:2340)] Cherenkov emission-point sampling: yield-weighted (production profile)
+[corsika:info    (muon_cherenkov_3d.cpp:2364)] Cherenkov exact tracer: auto (tangent, dopri5 fallback) (max step 20000 m, atol pos 1e-09 m / dir 1e-15 / optical 1e-10 m; impact budget 0 m, crossing re-landing on; dopri5 requires a separable index and a refractive-index table)
+[output:info    (OutputManager.inl:46)] Output library: "/uufs/chpc.utah.edu/common/home/u1520754/Muon_Trinity/Test_Backward_Ray/m4d_curvature_33322978/hits"
+[corsika_sibyll_NuclearInteractionModel:warning (NuclearInteractionModel.inl:103)] Invalid target type nucleus for hadron interaction model.
+[corsika_sibyll_NuclearInteractionModel:warning (NuclearInteractionModel.inl:60)] Invalid target type nucleus for hadron interaction model.
+
+ *------------------------------------------------------------------------------------* 
+ |                                                                                    | 
+ |  *------------------------------------------------------------------------------*  | 
+ |  |                                                                              |  | 
+ |  |                                                                              |  | 
+ |  |   PPP   Y   Y  TTTTT  H   H  III    A      Welcome to the Lund Monte Carlo!  |  | 
+ |  |   P  P   Y Y     T    H   H   I    A A     This is PYTHIA version 8.315      |  | 
+ |  |   PPP     Y      T    HHHHH   I   AAAAA    Last date of change: 27 May 2025  |  | 
+ |  |   P       Y      T    H   H   I   A   A                                      |  | 
+ |  |   P       Y      T    H   H  III  A   A    Now is 14 Dec 2026 at 12:34:16    |  | 
+ |  |                                                                              |  | 
+ |  |   Program documentation and an archive of historic versions is found on:     |  | 
+ |  |                                                                              |  | 
+ |  |                               https://pythia.org/                            |  | 
+ |  |                                                                              |  | 
+ |  |   PYTHIA is authored by a collaboration consisting of:                       |  | 
+ |  |                                                                              |  | 
+ |  |   Javira Altmann, Christian Bierlich, Naomi Cooke, Nishita Desai,            |  | 
+ |  |   Ilkka Helenius, Philip Ilten, Leif Lonnblad, Stephen Mrenna,               |  | 
+ |  |   Christian Preuss, Torbjorn Sjostrand, and Peter Skands.                    |  | 
+ |  |                                                                              |  | 
+ |  |   The complete list of authors, including contact information and            |  | 
+ |  |   affiliations, can be found on https://pythia.org/.                         |  | 
+ |  |   Problems or bugs should be reported on email at authors@pythia.org.        |  | 
+ |  |                                                                              |  | 
+ |  |   The main program reference is C. Bierlich et al,                           |  | 
+ |  |   'A comprehensive guide to the physics and usage of Pythia 8.3',            |  | 
+ |  |   SciPost Phys. Codebases 8-r8.3 (2022) [arXiv:2203.11601 [hep-ph]]          |  | 
+ |  |                                                                              |  | 
+ |  |   PYTHIA is released under the GNU General Public Licence version 2          |  | 
+ |  |   or later. Please respect the MCnet Guidelines for Generator Authors        |  | 
+ |  |   and Users.                                                                 |  | 
+ |  |                                                                              |  | 
+ |  |   Disclaimer: this program comes without any guarantees.                     |  | 
+ |  |   Beware of errors and use common sense when interpreting results.           |  | 
+ |  |                                                                              |  | 
+ |  |   Copyright (C) 2025 Torbjorn Sjostrand                                      |  | 
+ |  |                                                                              |  | 
+ |  |                                                                              |  | 
+ |  *------------------------------------------------------------------------------*  | 
+ |                                                                                    | 
+ *------------------------------------------------------------------------------------* 
+
+[corsika:info    (Decay.inl:49)] Pythia::Init: switching off event checking in pythia..
+
+ *************************************
+ *     TAUOLA C++ Interface v1.1.8   *
+ *-----------------------------------*
+ *                                   *
+ *   (c) Nadia    Davidson,   (1,2)  *
+ *   (c) Gizo     Nanava,     (3)    *
+ *       Tomasz   Przedzinski,(4)    *
+ *       Elzbieta Richter-Was,(2,4)  *
+ *       Zbigniew Was         (2,5)  *
+ *                                   *
+ *  1) Unimelb, Melbourne, Australia *
+ *  2)     INP, Krakow, Poland       *
+ *  3) University Bonn, Germany      *
+ *  4)      UJ, Krakow, Poland       *
+ *  5)    CERN, Geneva, Switzerland  *
+ *************************************
+Reading SANC input files.
+File 'table1-1.txt'  missing... skipped.
+File 'table2-2.txt'  missing... skipped.
+File 'table11-11.txt' missing... skipped.
+
+[corsika:info    (CorsikaData.inl:28)] opening data file=/uufs/chpc.utah.edu/common/home/u1520754/corsika/modules/data/PROPOSAL
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle Electron.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle Positron.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle MuMinus.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle MuPlus.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle TauPlus.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle TauMinus.
+[corsika:info    (CorsikaData.inl:28)] opening data file=/uufs/chpc.utah.edu/common/home/u1520754/corsika/modules/data/PROPOSAL
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle Electron.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle Positron.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle MuMinus.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle MuPlus.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle TauPlus.
+[corsika:info    (ProposalProcessBase.inl:85)] PROPOSAL: Use tables with EnergyCut of 1e+08 eV for particle TauMinus.
+[corsika:info    (CorsikaData.inl:28)] opening data file=/uufs/chpc.utah.edu/common/home/u1520754/corsika/modules/data/UrQMD/UrQMD-1.3.1-xs.dat
+[corsika:info    (muon_cherenkov_3d.cpp:2550)] Stopping plane = TELESCOPE observing plane (zenith 88.00 deg, azimuth 270.00 deg): center=(0, 0, 6373944), normal=(1.83585e-16 [], 0.999391 [], 0.0348995 [])
+[corsika:info    (muon_cherenkov_3d.cpp:2599)] Observation Plane Works
+[corsika:info    (muon_cherenkov_3d.cpp:2605)] Primary Writer Works
+[corsika:info    (muon_cherenkov_3d.cpp:2889)] Trigger points Works
+[corsika:info    (muon_cherenkov_3d.cpp:3010)] Shower 1 / 1 
+[corsika:info    (muon_cherenkov_3d.cpp:3037)] Cherenkov bunch size: 5.0 photons/bunch
+[corsika:info    (Cascade.inl:47)] 
+  ,ad8888ba,     ,ad8888ba,    88888888ba    ad88888ba   88  88      a8P          db              ad88888ba   
+ d8"'    `"8b   d8"'    `"8b   88      "8b  d8"     "8b  88  88    ,88'          d88b            d8"     "8b  
+d8'            d8'        `8b  88      ,8P  Y8,          88  88  ,88"           d8'`8b           Y8a     a8P  
+88             88          88  88aaaaaa8P'  `Y8aaaaa,    88  88,d88'           d8'  `8b           "Y8aaa8P"   
+88             88          88  88""""88'      `"""""8b,  88  8888"88,         d8YaaaaY8b          ,d8"""8b,   
+Y8,            Y8,        ,8P  88    `8b            `8b  88  88P   Y8b       d8""""""""8b        d8"     "8b  
+ Y8a.    .a8P   Y8a.    .a8P   88     `8b   Y8a     a8P  88  88     "88,    d8'        `8b       Y8a     a8P  
+  `"Y8888Y"'     `"Y8888Y"'    88      `8b   "Y88888P"   88  88       Y8b  d8'          `8b       "Y88888P"
+       
+[corsika:info    (Cascade.inl:48)] This is CORSIKA8 0.1.99
+[corsika:info    (Cascade.inl:50)] The C8 author list can be found at: https://gitlab.iap.kit.edu/AirShowerPhysics/corsika/-/wikis/Current-CORSIKA-8-author-list
+[corsika:info    (Cascade.inl:54)] Tracking algorithm: LeapFrog-curved (version 1.0.0)
+[corsika:info    (muon_cherenkov_3d.cpp:3062)] Primary name:         MuMinus
+[corsika:info    (muon_cherenkov_3d.cpp:3064)] Primary PDG ID:       13
+[corsika:info    (muon_cherenkov_3d.cpp:3068)] Primary Total Energy: 1e+16 eV
+[corsika:info    (muon_cherenkov_3d.cpp:3069)] Primary Momentum:     1e+16 eV
+[corsika:info    (muon_cherenkov_3d.cpp:3071)] Primary Direction:    1 []
+[corsika:info    (muon_cherenkov_3d.cpp:3072)] Point of Injection:   (1.88112e-10 1.02403e+06 6.4097e+06) m
+[corsika:info    (muon_cherenkov_3d.cpp:3075)] Shower Axis Length:   1.22959e+06 m
+[CherenkovProcess:info    (Cherenkov.inl:2985)] CurvedRayTable top clamped to the refractive-index coverage: hTop=117046 m (requested 120000, RI table tops out at 6490990 m)
+[CherenkovProcess:info    (Cherenkov.inl:3022)] CurvedRayTable build: 22.9 s, 229 MB (one-time, process lifetime)
+[CherenkovProcess:info    (Cherenkov.inl:3043)] CurvedRayTable built: hNodes=4167 muNodes=800 memory=228.9 MB muMin=2.00e-04 muBreak=0.884966
+[corsika:info    (InteractionWriter.inl:32)] First interaction at dX 57.4528 m-2 kg
+[corsika:info    (InteractionWriter.inl:33)] Primary: MuMinus, E_kin 1e+16 eV
+[corsika:info    (InteractionWriter.inl:90)]  2ndary: MuMinus, E_kin 9.99999e+15 eV
+[corsika:info    (InteractionWriter.inl:90)]  2ndary: Electron, E_kin 1.21365e+09 eV
+[corsika:info    (InteractionWriter.inl:90)]  2ndary: Positron, E_kin 3.95525e+09 eV
+[output:warning (ProductionWriter.inl:99)] XmuMax estimation failed. Skipping XmuMax.
+[corsika:info    (muon_cherenkov_3d.cpp:3105)] total energy budget (GeV): 9999999.198344674 (dEdX=277784.8813585318 ground=9722214.316986142), relative difference (%): -8.01655325455286e-06
+[corsika:info    (muon_cherenkov_3d.cpp:3113)] Saving interaction histograms
+[corsika:info    (muon_cherenkov_3d.cpp:3125)] Total Cherenkov hits recorded: 6229
+[corsika:info    (muon_cherenkov_3d.cpp:3197)] Cherenkov CSV file closed
+[corsika:info    (muon_cherenkov_3d.cpp:3203)] Run time: 578.171 s
+[corsika:info    (muon_cherenkov_3d.cpp:3211)] Cascade (EAS.run) time: 1.372 s (0.2% of total) [ray tracing 559.281 s excluded, of which table preparation 22.925 s; raw EAS.run() 560.654 s]
+[CherenkovProcess:info    (Cherenkov.inl:4152)] Cherenkov curved route: gate 446782/1916651 pass (23.3%), table hits 180032 (above 180032, below 0), plane continuation refused 265491 (plane behind launch state: 406482, one-step served 0, hybrid served 0), rejected[upgoing=1 dispersion=0 grazing=2 belowTable=0 aboveTable=0], legacy after rejection 205470 ok/61280 fail, blind legacy 0 ok/0 fail, dropped 61280
+[CherenkovProcess:info    (Cherenkov.inl:4181)] Cherenkov refused-route provenance: recorded 3047 of the refused, aperture-cut 201164, exact-tracer dropped 61280 | hybrid calls 0 served 0 failed 0 (longest walk 0 m) | pre-cut fired 0 false-cut 0 (smallest bound -12.05 m)
+[CherenkovProcess:info    (Cherenkov.inl:4189)] Cherenkov refused-route diagnostics: rows 0 | hybrid ok 0 max err 0 m mean 0 m over-5cm 0 max dT 0 ns mean dT 0 ns (worst-impact walk 0 m, worst-PATH walk 0 m, max |d geometric path| 0 m) | one-step ok 0 max err 0 m mean 0 m over-5cm 0 max dT 0 ns
+[CherenkovProcess:info    (Cherenkov.inl:4206)] Cherenkov refused-route well-conditioned subset (|u.n| >= 0.99): rows 0 | hybrid max impact err 0 m, max dT 0 ns
+[CherenkovProcess:info    (Cherenkov.inl:4216)] Cherenkov refused-route path decomposition (probe rows 0): launch state max |dpos| 0 m, max |ddir| 0 rad | TABLE stored path vs exact to the same state: max 0 m, mean 0 m, optical max 0 ns | reversed WALK vs exact X_t->plane: max 0 m, mean 0 m, optical max 0 ns (worst walk 0 m) | chord test: table |path-chord| max 0 m, exact |path-chord| max 0 m
+[CherenkovProcess:info    (Cherenkov.inl:4229)] Cherenkov refused-route launch-state vs arrival angle (mu bins <1e-3, <1e-2, <0.1, >=0.1): rows 0/0/0/0 | max |ddir| [rad] 0 0 0 0 | max |dpos| [m] 0 0 0 0 | means over all probe rows: |dpos| 0 m, |ddir| 0 rad
+[CherenkovProcess:info    (Cherenkov.inl:4245)] Cherenkov refused-route two-leg test (rows 0): CTRL |probe leg - exact stretch| max 0 m, mean 0 m; probe-leg endpoint vs exact crossing max 0 m | LEG vs HYBRID (state-only) max 0 m, mean 0 m, over-1km 0 (worst walk 0 m)
+[CherenkovProcess:info    (Cherenkov.inl:4258)] Cherenkov plane-table feasibility (Stage 0.2, rows 0, delta 0.0012 rad): |d impact/d theta| max 0 m/rad -> grid 0 rad for 5 cm (min inf m/rad) | |d path/d theta| max 0 m/rad -> grid 0 rad for 1 ns | worst-impact walk 0 m
+[CherenkovProcess:info    (Cherenkov.inl:4272)] Cherenkov plane-table feasibility SPLIT (rows 0): IN-window 0 rows: |d impact| max 0 m/rad -> grid 0 rad for 5 cm (min inf), |d path| max 0 m/rad -> grid 0 rad for 1 ns | OUT-of-window 0 rows: |d impact| max 0 m/rad, |d path| max 0 m/rad
+[CherenkovProcess:info    (Cherenkov.inl:4286)] Cherenkov plane-table representation test (S0.3, rows 0): ALL rows: |d point| max 0 m, |d path| max 0 m | IN-window: |d point| max 0 m, |d path| max 0 m (gates 0.05 m / 0.30 m) | rejection safety net: false rejects 0 (margin 1 m), worst in-dish headroom -inf m
+[CherenkovProcess:info    (Cherenkov.inl:4294)] Cherenkov refused-route histograms [bins 1/10/100 m, 1/3/10/30/100/300 km]: walk |t| 0/301/1875/10248/12283/21452/28562/148079/42691 | sphere in-plane offset 112/1132/11609/18496/114266/119876/0/0/0 | pre-cut fired 0/74/802/6326/9027/19367/28562/148079/42691
+[CherenkovProcess:info    (Cherenkov.inl:4308)] Cherenkov curved route tau: absorption table 0/0 (dip/sum rule 0), exact chord (last resort) 0/0, missing (no abs table) 0
+[CherenkovProcess:info    (Cherenkov.inl:4317)] Cherenkov tracer cost: upgoing pre-cut 0 (of 446782 gated), escaped atmosphere 123530, max-steps 0
+[corsika:info    (muon_cherenkov_3d.cpp:3237)] Cherenkov curved-route summary: tableAvailable=true tableAttempted=true lookups=446782 bypassed=0 hits=180032 (above=180032 below=0) planeContinuationRefused=265491 rejected=1259 legacyOK=205470 legacyFail=61280 blindLegacyOK=0 blindLegacyFail=0 dropped=61280
+[corsika:info    (muon_cherenkov_3d.cpp:3255)] Cherenkov telescope acceptance: recorded 6229 | dropped 1849142 (outside the dish radius 379273, parallel to the plane 0), of which from the REFUSED plane-continuation route: recorded 3047 / aperture-cut 201164
+[corsika:info    (muon_cherenkov_3d.cpp:3263)] Cherenkov tau provenance: absorption table=0 exact chord=0 missing=0 | absorption draws=0
+[corsika:info    (muon_cherenkov_3d.cpp:3280)] Cherenkov plane-crossing test (step C): calls=781270 backward=406524 (within tolerance 1 m: 42) rejected=406482 min tPlane=-205004.527212 m
+[corsika:info    (muon_cherenkov_3d.cpp:3341)] Cherenkov exact tracer: 374746 dopri5 / 134286 tangent / 0 rk4 rays | tangent refused 374746 (577987 of them re-traced by dopri5) | tangent refusal reasons [launch,behind,radial,no-turn,bracket,ground,minstep,steplimit] 0 203241 0 374746 0 0 0 0 | steps 312649993 accepted / 277737114 rejected, 3545342359 derivative evals, h[min/max]=0.001056/2e+04 m, capped 5990, crossing iters 16189320, min-step failures 0 | impact control: 0 steps kept / 0 shortened, 11611 steps and 11611 RAYS uncertified [11611 dopri / 0 tangent; worst projected sum 0 mm, 0 of them > 1 mm; min |n.u| 1]
+[corsika:info    (muon_cherenkov_3d.cpp:3360)] Cherenkov yield: bunches=6229 photons(sum of weights)=31146.3
+[corsika:info    (muon_cherenkov_3d.cpp:3370)] Cherenkov absorption (deterministic, weight attenuation): bunches=0 cut=0 | weight in=0.0 out=31146.3 cut=0.0 (cut fraction=0.000e+00)
+[corsika:info    (muon_cherenkov_3d.cpp:3387)] Cherenkov tau/survival: N_tau=0 tau_mean=0.0000 tau_rms=0.0000 tau_max=0.00 | surv_mean=0.0000 (implied absorbed=100.00%) | surv buckets <0.1:0 0.1-0.5:0 0.5-0.9:0 >=0.9:0
+[corsika:info    (muon_cherenkov_3d.cpp:3395)] Cherenkov xi comparison: N=0 mean|dxi|=0.000000 max|dxi|=0.000000 perigee-flag mismatches=0 (0.0%)
+[corsika:info    (muon_cherenkov_3d.cpp:3405)] Cherenkov tau substitution: N=0 tracer_mean=0.0000 table_mean=0.0000 mean(diff)=+0.0000 max|diff|=0.000 rejected=0
+[corsika_tauola_decay:info    (Decay.inl:61)] Number of particles decayed using TAUOLA: 0
+[corsika:info    (Decay.inl:28)] Pythia::Decay n=0
+
+
+
+ ***************************************************************************
+ *                         *****TAUOLA LIBRARY: VERSION 2.9 ******         *
+ *                         ***********October 2011 ***************         *
+ *                         **AUTHORS: S.JADACH, Z.WAS*************         *
+ *                         **R. DECKER, M. JEZABEK, J.H.KUEHN*****         *
+ *                         **AVAILABLE FROM: www.cern.ch/wasm****          *
+ *                         ***** PUBLISHED IN COMP. PHYS. COMM.***         *
+ *                         0: Physics initialization  CLEO collab          *
+ *                          see Alain Weinstein www home page:             *
+ *                         http://www.cithep.caltech.edu/~ajw/             *
+ *                         /korb_doc.html#files                            *
+ *                         1: Physics initialization RChL of:              *
+ *                          O. Shekhovtsova, T. Przedzinski,               *
+ *                          P. Roig and Z. Was                             *
+ *                          IFJPAN-2013-5, UAB-FT-731                      *
+ *                         *******CPC 76 (1993) 361          *****         *
+ *                         **5 or more pi dec.: precision limited          *
+ *                         ****DEKAY ROUTINE: INITIALIZATION******         *
+ *                   0     JAK1   = DECAY MODE TAU+                        *
+ *                   0     JAK2   = DECAY MODE TAU-                        *
+ ***************************************************************************
+
+ *                   1     IVER   = hadronic current version           *
+  RANMAR INITIALIZED:   54217137           0         0
+
+ ***************************************************************************
+
+ ====================================================
+ |                                                  |
+ |                 S I B Y L L  2.3d                |
+ |                                                  |
+ |         HADRONIC INTERACTION MONTE CARLO         |
+ |                        BY                        |
+ |            Eun-Joo AHN, Felix RIEHN              |
+ |      R. ENGEL, A. FEDYNITCH, R.S. FLETCHER,      |
+ |       T.K. GAISSER, P. LIPARI, T. STANEV         |
+ |                                                  |
+ | Publication to be cited when using this program: |
+ | Eun-Joo AHN et al., Phys.Rev. D80 (2009) 094003  |
+ | F. RIEHN et al., Phys.Rev.D 102 (2020) 6, 063002 |
+ | last modifications: F. Riehn (08/15/2021)        |
+ ====================================================
+
+  Calculating cross section tables...
+ SIG_AIR_INI: initializing target: (i,A)           1           0 air..
+ SIG_AIR_INI: initializing target: (i,A)           2          14 nit..
+ SIG_AIR_INI: initializing target: (i,A)           3          16 oxy..
+  In F3pi: chpt + 1 resonance + 2 resonance (RchT)
+  KORB: rho/rhop -> pi-pi0 mixing:
+  KORB: rho   =  0.769900024      0.151199996    
+  KORB: rhop  =   1.37000000      0.509999990     -0.109999999    
+  KORB: K*/K*prime -> Kpi mixing:
+  KORB: kstp  =   1.70000005      0.234999999      -3.79999988E-02
+  KORB: a1/a1prime -> 3pi, KKpi mixing:
+  KORB: a1    =   1.27499998      0.699999988    
+  KORB: a1prim=   1.46099997      0.250000000       0.00000000    
+  KORB: K1A/K1B -> Kpipi mixing:
+  KORB: K1A   =   1.26999998       9.00000036E-02   1.00000000    
+  KORB: K1B   =   1.40199995      0.173999995      0.800000012    
+  KORB: rho/rhop/rhopp -> 4pi mixing:
+  KORB: rho   =  0.769900024      0.151199996    
+  KORB: rhopp =   1.46500003      0.310000002     -0.109999999    
+  KORB: rhoppp=   1.70000005      0.234999999     -0.109999999    
+  KORB: 3PI-PI0 PARAMS:   0.00000000      0.124200001      0.160400003      0.271100014      0.444299996    
+  KORB: PI-3PI0 PARAMS:   0.00000000       1.00000000    
+ ############################################################
+ ##                                                        ##
+ ##     UrQMD 1.3.1  University of Frankfurt               ##
+ ##                  urqmd@th.physik.uni-frankfurt.de      ##
+ ##                                                        ##
+ ############################################################
+ ##                                                        ##
+ ##     please cite when using this model:                 ##
+ ##     S.A.Bass et al. Prog.Part.Nucl.Phys. 41 (1998) 225 ##
+ ##     M.Bleicher et al. J.Phys. G25  (1999) 1859         ##
+ ##                                                        ##
+ ############################################################
+ tabname:tables.dat                                                                   
+ Generating table...
+ (1/7) ready.
+ (2/7) ready.
+ (3/7) ready.
+ (4/7) ready.
+ (5/7) ready.
+ (6/7) ready.
+ (7/7) ready.
+ Writing new table...
+ O.K.

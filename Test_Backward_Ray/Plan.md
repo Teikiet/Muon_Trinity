@@ -517,3 +517,54 @@ p95. State whether directions are true observer-launch angles; never infer
 that detector-frame directions are interchangeable with them. No new pass or
 fail threshold is introduced. Propose a performance budget based on the
 measured workload, subject to reviewer approval.
+
+M4d follow-up: the dump-only 100 GeV run used a 9e6 GeV muon cutoff, so it
+cannot represent a shower. Repeat with a 1e7 GeV primary and explicit CSV
+output; report recorded bunches and actual production lookup counts separately.
+
+### M4e: recorded-hit direction and cache diagnostics, pre-run protocol
+
+The 15 m run wrote CSV, not eventio. Its `dir_x,dir_y` are telescope-plane
+components (application recorder's eventio writer explicitly calls them
+shower/projection coordinates), not ground-horizontal cosines. Consequently
+`acos(sqrt(1-cx²-cy²))` measures angle relative to the telescope axis and
+must not be labeled observer zenith. As a checked diagnostic, compute that
+formula separately. For the observer launch direction reverse the recorded
+ground-frame arrival vector: `u=(-dir_ground_x,-dir_ground_y,-dir_ground_z)`.
+Use the local outward radial unit vector at the recorded telescope-plane hit,
+reconstructing hit position from `x_m,y_m` and the 88°/270° telescope basis;
+observer zenith is `acos(clamp(u dot rhat / |u|))`. Values are recorded
+decimal-rounded CSV, so the zenith is a hit-position approximation to the
+observer and is not a full-precision attempted-lookup key.
+
+**Recorder correction before replay:** inspection of `Cherenkov.inl` shows
+the recorder receives the sampled emission `dx,dy,dz` in its ground columns,
+and projects those same components into its telescope columns. Thus neither
+is a refracted arrival vector. The calculation above is only an
+emission-direction proxy projected against the hit radial; it cannot establish
+the observer-launch angles or cache hit rates. Keep both numerical diagnostics
+explicitly labeled as proxies.
+
+Replay angles in recorded order in a 512-entry LRU. First cast the reconstructed
+zenith in radians to float32 to study quantized recorded-hit keys; these are
+not actual production keys (the adapter takes float64 degrees). Also use
+nearest-integer bins `floor(theta / width + 0.5)` for widths 1e-7, 1e-6,
+1e-5, 1e-4 rad. Report both distinct keys and cache misses/hits, and cold plus
+cached sums `0.2768*miss + 0.0003708*hit` seconds and
+`1.188*miss + 0.0003864*hit` seconds, respectively. The second sum is not a
+shower p95. These represent hypothetical cache access for every recorded hit,
+not actual split calls; actual `GrazingSplit` only invokes its dip cache for
+eligible theta >90°. Bin widths are diagnostics, not accuracy criteria; no
+quantization accuracy claim or new pass threshold is made.
+
+**Proposed external instrumentation, not implemented:** at each actual
+backward lookup after an observer direction has been reconstructed, log its
+full-precision zenith, validity/branch and sequence number per shower; a
+binary float64 stream or a separate CSV with a versioned header is suitable.
+An optional in-memory histogram/LRU counter could reduce output size but must
+retain all bin definitions and event boundaries. Buffered per-thread output
+avoids per-attempt file I/O; measure overhead with instrumentation on/off and
+report wall time and bytes, as it is presently unknown. Compile it only behind
+an off-by-default diagnostic build flag and leave production behavior intact.
+The existing forward table call does not itself supply an observer-launch
+direction for every attempted photon, so instrumenting it alone is insufficient.

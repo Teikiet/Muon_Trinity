@@ -2030,6 +2030,10 @@ the candidate implementation are unchanged; M2c was not started.
 
 ### M4d: dependency, skip audit and cache-key workload
 
+**M4e review:** the synthetic-direction cache proxy below is superseded by
+the recorded-hit emission-direction diagnostic in M4e. Neither proxy measures
+observer-arrival keys.
+
 `env/requirements.txt` pins `mpmath==1.3.0`, the version used in M4c. A
 fresh Python 3.13 virtual environment installed the complete requirements;
 the focused multiprecision tests passed **4/4**:
@@ -2107,3 +2111,113 @@ overhead or an accepted M4 gate. A real run with recorded observer-launch
 directions and attempted-lookup counts is required to set a defensible
 shower-level budget. The grazing and historical downward convergence statuses
 remain unchanged.
+
+#### M4d follow-up: corrected primary energy and explicit CSV
+
+The earlier 100 GeV dump run used `--mucut 0.9e7`, a 9,000,000 GeV
+tracking cutoff, above the primary energy. It was unsuitable for obtaining
+shower directions. CSV was already the installed binary's default, but an
+explicit `--cherenkov-output-format csv` rerun at the original energy also
+produced zero hits and zero lookup attempts. The application reported that it
+opened and closed the CSV, confirming that this was not a CSV-format failure.
+
+With the primary energy corrected to **1e7 GeV**, the following run produced
+**78,227 recorded bunches**, with reported sum of photon weights **391,152**,
+and took **17.585 s**. Its curved-route summary reported **zero attempted
+lookups**, so this run does not measure the split candidate's cold/cache-hit
+counts. The CSV contains detector hits, not a complete record of attempted
+production lookups; the proxy and proposed budget above are unchanged.
+
+Reproduction (use a fresh output directory):
+
+```bash
+mkdir -p /tmp/tbr_m4d_energy1e7_replay
+cd /tmp/tbr_m4d_energy1e7_replay
+/uufs/chpc.utah.edu/common/home/u1520754/corsika-install/bin/muon_cherenkov_3d \
+  --pdg 13 --energy 1e7 --zenith 30 --azimuth 270 \
+  --injection-height 119990 --observation-level 2944 \
+  --emcut 1e7 --mucut 0.9e7 --hadcut 1e7 \
+  --cherenkov-projection telescope --cherenkov-output-format csv \
+  --telescope-azimuth 270 --telescope-zenith 30 --telescope-radius 1500 \
+  --seed 1 --hadronModel SIBYLL-2.3d \
+  --atmosphere-file /uufs/chpc.utah.edu/common/home/soldin-group1/software/corsika-78010/bernlohr/atmprof6.dat \
+  -f /tmp/tbr_m4d_energy1e7_replay/hits --disable-dispersion \
+  --cherenkov-bunch-size 5 --cherenkov-bunch-size-max 5 \
+  --emthin 0 --max-weight 1 --cherenkov-plane-table off
+wc -l cherenkov_hits.csv
+```
+
+The actual run's log and CSV are in `/tmp/tbr_m4d_energy1e7_1J2UUW/` and
+are temporary, not tracked reference artifacts.
+
+### M4e: 15 m recorded-hit cache diagnostic
+
+The earlier empty 100 GeV run had a 9e6 GeV muon cutoff and disabled curvature
+and dispersion; it is not a shower workload. The other 1e7 GeV sample is
+excluded because it used both plane and curved tables and may differ in
+version or settings. This study uses only the 15 m, 88°, 1e7 GeV run with
+curvature and dispersion on and plane table off, seed 1. Its log records
+6,229 bunches, 446,782 curved-table attempts, and 578.171 s runtime. Not all
+generated bunches became table attempts: the pre-gate accepted 446,782 of
+1,916,651. Recorded hits are a small selected subset of the attempts, not an
+attempt-direction sample.
+
+Before replay, the all-cold scenario was 446782 × 0.2768 = 123669.2576 s,
+about 34.35 h. If only cold cost is counted, 578.171/0.2768 gives at most
+2088 cold calls, requiring at least 99.5327% hits. Including the M4c cached
+median makes the limit tighter: `floor((578.171-446782*0.0003708)/
+(0.2768-0.0003708)) = 1492` cold calls, or 99.6661% hits. These are cost
+scenarios using lookup timings, not a measured end-to-end prediction; no
+performance limit is adopted.
+
+**Direction issue:** this run wrote CSV, not eventio. The application says
+eventio `cx,cy` are projection coordinates. More importantly,
+`Cherenkov.inl` computes `dx_out,dy_out,dz_out` by projecting the sampled
+emission `dx,dy,dz` and passes those same `dx,dy,dz` to the recorder's
+`dir_ground_*` fields. These are not refracted arrival directions. Thus the
+requested `acos(sqrt(1-cx²-cy²))` is telescope-axis offset, not observer
+zenith; and reversing the ground-frame recorded vector gives only an emission
+proxy, not the backward observer launch. CSV components are written with
+limited decimal precision. Casting the derived proxy angle to float32 is an
+additional diagnostic, not an effective production key: the actual Python
+cache uses float64 degrees.
+
+For the first three records, reconstructing the 88°/270° telescope basis,
+reversing the ground vector, and dotting with the radial at the recorded hit
+gives 87.773475°, 87.503114°, and 89.185987°. The requested projection formula
+gives 1.166635°, 1.160940°, and 1.190294°, respectively. For example the
+first row has `cx=-0.0199713`, `cy=-0.00396051`, giving
+`acos(sqrt(1-cx²-cy²))=1.166635°`; its ground `dz=-0.0388504` implies a
+reversed zenith near `acos(0.0388504)=87.773°`, before the hit-radial
+correction. Neither represents a measured refracted arrival.
+
+The diagnostic uses every recorded emission proxy as a hypothetical cached
+lookup, even though actual `GrazingSplit` calls its dip cache only for valid
+grazing queries. Counts are in recorded order; p95 sums add individual call
+p95s and are not the p95 of total runtime.
+
+| Proxy key | distinct | misses | hits | median sum (s) | sum of p95s (s) |
+|---|---:|---:|---:|---:|---:|
+| float32 radians | 6158 | 6217 | 12 | 1720.870 | 7385.801 |
+| 1e-7 rad bins | 6162 | 6219 | 10 | 1721.423 | 7388.176 |
+| 1e-6 rad bins | 5629 | 6128 | 101 | 1696.268 | 7280.103 |
+| 1e-5 rad bins | 2998 | 5205 | 1024 | 1441.124 | 6183.936 |
+| 1e-4 rad bins | 419 | 419 | 5810 | 118.134 | 500.017 |
+
+These results describe **recorded-hit emission proxies only**; they are not
+observer cache-hit rates, attempt-level results, or evidence that any bin is
+accurate. No width is approved. The CSV is
+`results/M4e_recorded_emission_proxy.csv`. Reproduce with
+`python3 scripts/m4e_recorded_proxy.py`; the input CSV SHA-256 is
+`e778de395ee4728af679db042beac59016d6ec781abf9f628b89971e839ebbde`.
+The input and its `run.log` are retained alongside the script for review.
+
+The notebook's `eventio.IACTFile` failed on the excluded eventio file with
+NumPy **2.3.4**, eventio **2.1.0**, corsikaio **0.6.1**: `TypeError: object
+of type 'int' has no len()` in `numpy._core._internal._makenames_list` while
+constructing the run-header dtype. No package pins were changed for this.
+The Python split's grazing convergence, historical downward failures, and
+unadopted performance limit remain open. Proposed observer-direction
+instrumentation is described in Plan.md; no external production file changed.
+Validation: `TBR_DUMP=/tmp/tbr_m4d_dump.txt pytest -q -rs` reported
+**130 passed in 71.08 s**.

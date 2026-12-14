@@ -1,0 +1,6 @@
+mode,recorded_hits,distinct_keys,cold,cached,median_sum_s,p95_sum_s,proxy
+float32_rad,6229,6158,6217,12,1720.8700496,7385.8006368,emission direction; not observer arrival or attempted calls
+bin_1e-7_rad,6229,6162,6219,10,1721.422908,7388.175864,emission direction; not observer arrival or attempted calls
+bin_1e-6_rad,6229,5629,6128,101,1696.2678508,7280.103026399999,emission direction; not observer arrival or attempted calls
+bin_1e-5_rad,6229,2998,5205,1024,1441.1236992,6183.9356736,emission direction; not observer arrival or attempted calls
+bin_1e-4_rad,6229,419,419,5810,118.13354799999999,500.016984,emission direction; not observer arrival or attempted calls
