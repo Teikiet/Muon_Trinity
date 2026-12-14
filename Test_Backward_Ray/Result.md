@@ -2182,6 +2182,17 @@ limited decimal precision. Casting the derived proxy angle to float32 is an
 additional diagnostic, not an effective production key: the actual Python
 cache uses float64 degrees.
 
+Source evidence at commit `04b3c93`: photon emission direction `dx,dy,dz`
+is constructed in `corsika/corsika/modules/cherenkov/Cherenkov.inl:5288`;
+its projection onto the telescope basis is assigned to `dx_out,dy_out` at
+`corsika/corsika/modules/cherenkov/Cherenkov.inl:5546`; these values and the
+original `dx,dy,dz` are passed to the recorder at
+`corsika/corsika/modules/cherenkov/Cherenkov.inl:5832`; the CSV recorder
+writes those arguments as `dir_x,dir_y` and `dir_ground_*` at
+`corsika/applications/muon_cherenkov_3d.cpp:1812`. The eventio writer also
+explicitly describes `cx,cy` as projection coordinates at
+`corsika/applications/muon_cherenkov_3d.cpp:1794`.
+
 For the first three records, reconstructing the 88°/270° telescope basis,
 reversing the ground vector, and dotting with the radial at the recorded hit
 gives 87.773475°, 87.503114°, and 89.185987°. The requested projection formula
@@ -2221,3 +2232,20 @@ unadopted performance limit remain open. Proposed observer-direction
 instrumentation is described in Plan.md; no external production file changed.
 Validation: `TBR_DUMP=/tmp/tbr_m4d_dump.txt pytest -q -rs` reported
 **130 passed in 71.08 s**.
+
+### M4f: straight-line geometric proxy blocked by missing coordinates
+
+The 15 m CSV provides `x_m,y_m,z_m` in the telescope plane and
+`z_production_m` for emission altitude, but **no emission x/y coordinates**.
+The header is generated at `corsika/applications/muon_cherenkov_3d.cpp:1750`;
+the telescope-plane hit projection is computed at
+`corsika/corsika/modules/cherenkov/Cherenkov.inl:5529`. Altitude alone does
+not determine the emission point, so the requested vector from hit to emission
+cannot be computed without an extra assumption. Per the reviewer instruction,
+no geometric proxy, key counts, binning replay, or timing estimates were
+produced. The existing `CHER_DUMP_RAYS` source describes a separate diagnostic
+at `corsika/corsika/modules/cherenkov/Cherenkov.inl:5816`; this run did not
+save such a file and it was not enabled retroactively. Instrumentation remains
+proposed, not approved. The grazing convergence, downward order failures and
+performance limit remain open and unadopted. No code tests were run for this
+documentation-only finding.

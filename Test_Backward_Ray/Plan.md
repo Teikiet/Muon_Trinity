@@ -568,3 +568,11 @@ report wall time and bytes, as it is presently unknown. Compile it only behind
 an off-by-default diagnostic build flag and leave production behavior intact.
 The existing forward table call does not itself supply an observer-launch
 direction for every attempted photon, so instrumenting it alone is insufficient.
+
+### M4f: straight-line geometric proxy availability
+
+The 15 m recorded-hit CSV has telescope-plane hit coordinates and emission
+altitude but no emission x/y position. Therefore a hit-to-emission chord and
+its straight-line observer zenith cannot be reconstructed from these fields.
+Per the review instruction, stop without inventing missing coordinates or
+running a binning replay. The instrumentation proposal remains unapproved.
