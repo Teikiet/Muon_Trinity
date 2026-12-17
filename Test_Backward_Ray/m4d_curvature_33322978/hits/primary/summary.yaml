@@ -1,0 +1,12 @@
+shower_0:
+  pdg: 13
+  name: MuMinus
+  total_energy: 10000000
+  kinetic_energy: 9999999.8943415992
+  x: 0
+  y: -3.637978807091713e-11
+  z: 1024657.9819369643
+  nx: 0
+  ny: 0
+  nz: -1
+  time: 0

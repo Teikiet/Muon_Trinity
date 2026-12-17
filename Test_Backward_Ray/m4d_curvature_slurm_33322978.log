@@ -1,0 +1,5 @@
+6230 cherenkov_hits.csv
+[corsika:info    (muon_cherenkov_3d.cpp:3125)] Total Cherenkov hits recorded: 6229
+[corsika:info    (muon_cherenkov_3d.cpp:3203)] Run time: 578.171 s
+[corsika:info    (muon_cherenkov_3d.cpp:3237)] Cherenkov curved-route summary: tableAvailable=true tableAttempted=true lookups=446782 bypassed=0 hits=180032 (above=180032 below=0) planeContinuationRefused=265491 rejected=1259 legacyOK=205470 legacyFail=61280 blindLegacyOK=0 blindLegacyFail=0 dropped=61280
+[corsika:info    (muon_cherenkov_3d.cpp:3360)] Cherenkov yield: bunches=6229 photons(sum of weights)=31146.3

@@ -1,0 +1,4 @@
+path: /uufs/chpc.utah.edu/common/home/u1520754/Muon_Trinity/Test_Backward_Ray/m4d_curvature_33322978/hits
+creator: CORSIKA8
+version: 0.1.99
+args: "/uufs/chpc.utah.edu/common/home/u1520754/corsika-install/bin/muon_cherenkov_3d --pdg 13 --energy 1e7 --zenith 88 --azimuth 270 --injection-height 119990 --observation-level 2944 --emcut 1e7 --mucut 0.9e7 --hadcut 1e7 --cherenkov-projection telescope --cherenkov-output-format csv --telescope-azimuth 270 --telescope-zenith 88 --telescope-radius 15 --seed 1 --hadronModel SIBYLL-2.3d --enable-curvature --atmosphere-file /uufs/chpc.utah.edu/common/home/soldin-group1/software/corsika-78010/bernlohr/atmprof6.dat -f /uufs/chpc.utah.edu/common/home/u1520754/Muon_Trinity/Test_Backward_Ray/m4d_curvature_33322978/hits --cherenkov-bunch-size 5 --cherenkov-bunch-size-max 5 --emthin 0 --max-weight 1 --cherenkov-plane-table off "
