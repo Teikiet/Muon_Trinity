@@ -55,7 +55,7 @@ class BackwardTable:
                  heights=None, h_top_m=119_900.0, n_gauss=8,
                  adaptive=False, observer_asl_m=OBSERVER_ASL_M,
                  ground_asl_m=GROUND_ASL_M, downward_heights=None,
-                 downward_n_p=None, downward_n_gauss=16):
+                 downward_n_p=None, downward_n_gauss=16, build_values=True):
         self.model = model
         self.label = model_label(model)
         self.extinction = extinction
@@ -76,7 +76,14 @@ class BackwardTable:
         self.q_ground = self.q(self.r_ground)
         self.build_time_s = float("nan")
         self._build_nodes()
-        self._build_values()
+        if build_values:
+            self._build_values()
+        else:
+            # Values left for the caller to fill (e.g. tbr/backward_table_numba.py).  This is what
+            # makes a dedicated table per photon affordable: the Python build costs 10-25 s at
+            # n_p=500, and even at n_p=4 the constructor pays a few hundred milliseconds.
+            self.direct = np.empty((self.n_p, self.n_h, 4))
+            self.grazing = np.empty((self.n_p, self.n_h, 4))
         self.downward = None
         if downward_heights is not None:
             self.downward = DownwardTable(
@@ -466,7 +473,7 @@ class DownwardTable(BackwardTable):
                  heights=None, theta_max_deg=95.0, n_gauss=16,
                  observer_asl_m=OBSERVER_ASL_M, ground_asl_m=GROUND_ASL_M,
                  critical_cosines=None, quadrature_mode="adaptive",
-                 quadrature_rtol=1e-12, sea_gap_fix=True):
+                 quadrature_rtol=1e-12, sea_gap_fix=True, build_values=True):
         import time
         if heights is None:
             raise ValueError('downward heights are required')
@@ -508,6 +515,8 @@ class DownwardTable(BackwardTable):
                                     if critical_cosines is None else critical_cosines[j])
             xi_max = math.sqrt(self.cos_critical[j] - math.cos(math.radians(self.theta_max_deg)))
             self.xi_nodes[j] = xi_max * edge
+            if not build_values:
+                continue
             for i, xi in enumerate(self.xi_nodes[j]):
                 cos_theta = self.cos_critical[j] - xi*xi
                 p = self.q_obs * math.sqrt(max(0., 1. - cos_theta*cos_theta))

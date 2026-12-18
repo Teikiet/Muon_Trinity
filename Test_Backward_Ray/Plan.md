@@ -216,6 +216,12 @@ each milestone are in `Result.md` and in the tag's commit message.
 
 ## M4b update — interpolation and branch selection
 
+**Revision note (M5 — see the M5 section at the end of this file).**  Everything from
+here to `### M4f` is retained as the accuracy reference for the *table* formulation.
+The implementation route for CORSIKA 8 is now the forward inversion in `## M5`; the
+node-convergence ladder, the Chebyshev join rules and the split-candidate gates below
+are no longer on the critical path.  No measurement in these sections is withdrawn.
+
 The earlier 1/cos θ pole explanation is withdrawn: paths to a fixed height
 remain finite at 90°. The endpoint-inclusive Chebyshev layout has been tested on the primary
 upward grazing grid: the 4000→8000 order is 2.84 and the 8000-entry table
@@ -576,3 +582,184 @@ altitude but no emission x/y position. Therefore a hit-to-emission chord and
 its straight-line observer zenith cannot be reconstructed from these fields.
 Per the review instruction, stop without inventing missing coordinates or
 running a binning replay. The instrumentation proposal remains unapproved.
+
+## M5 — forward inversion, and the revised route to CORSIKA 8
+
+Status: method validated (`Result.md M5`).  The C++ port is **proposed, not
+approved**; no code under `corsika/` has been touched.
+
+### Decision (proposed)
+
+The production implementation of the curved-ray lookup moves from *“build a
+(zenith, h_obs) table and interpolate along stored paths”* to *“invert the
+regularized quadrature per photon”*.  The table is demoted to an optional
+**predictor**: its only job is to place a bracket within ≈1°, and the result must be
+shown to be independent of it.
+
+### Why
+
+* no node grid, so the M4b-2 convergence ladder and its per-cell order gates
+  disappear as a class of failure;
+* no between-height interpolation, so the M4b-2l … 2n discrepancy analysis is
+  superseded as an implementation concern;
+* the control is `ExactTracer` photon by photon, not another table (M4a–M4e);
+* accuracy and speed are measured on the same 20 000-photon record: θ ≤ 2.3 µrad,
+  `|δs|` ≤ 8.7 mm, 318 µs/photon = 20× the tracer, 0 refused.
+
+### Reviewer decisions, 2026-12-17 (taken before the M5b run)
+
+The four questions below were answered by the reviewer on 2026-12-17.  They are recorded
+as decisions with the original wording kept, and they change what M5b is evidence *for*.
+
+1. **The arrival zenith θ is not required.**  The production per-photon call is
+   `traceCurvedGround(x0,y0,z0, dx,dy,dz, λ)` (`Cherenkov.inl:2719`) — the photon's own
+   direction is an input, so `sin θ = p / u(h_obs)` is arithmetic, not a solve.  `theta_obs`
+   is read only as `|sin θ|` (the absorption-table axis, `Cherenkov.inl:3109`, `:3450`) and as
+   diagnostic CSV columns; it is *set* algebraically at `CurvedRayTable.hpp:1320`.
+   `cherenkov_hits.csv` stores the photon direction explicitly (`dir_ground_*`, the emission
+   direction in the root frame) and carries no θ column.  **Decision: skip the
+   position → θ root find on the production path**; `forward_state` (the inverse) is retained
+   as the M5 validation stress test and as the harder, more general query.
+2. **Tolerances.**  `L_opt ≤ 3 cm` (0.1 ns) **at every photon**; geometric `s` to 1 cm up to
+   ≈200 km and unconstrained beyond; the old "position ≤ 1 cm" gate is **dropped**, because in
+   the production shape the emission position is an input, not a reconstruction.  The
+   previously recorded lever ("cm up to 200 km relaxes δθ 7× and saves ≈6 sweeps") is
+   **withdrawn**: with the root find gone there are no sweeps to save, so this is a validation
+   tolerance and not a cost knob.
+3. **τ to 1 %** (the existing M4 gate).  The extinction-on record is deferred to a new
+   milestone **M5f**; M5b stays extinction-off (`USE_EXTINCTION = False` in the record), so
+   τ is not validated by M5b.
+4. **No compiled port yet.**  M5b must first show the inversion is at least as accurate as the
+   table on identical photons; compile only if it wins.  The M5c gate is **re-based**: its
+   "beat the table's cached 170 µs" was a *Python* measurement, whereas the C++ yardstick is
+   `traceCurvedGround` at **0.449 µs/photon** (bare lookup 0.32 µs, telescope-plane table
+   2.5 µs, build 29.5 s / 214 MB once and cached on disk — `corsika/applications/
+   README_CHERENKOV.md` §13.2).  A compiled leg is expected at *parity* (0.2–0.5 µs), so the
+   case for the inversion is memory/build/robustness, not speed.
+
+### Decision block: inversion versus the table (for review)
+
+**Measured inputs updated 2026-12-17 by M5b (`Result.md` §M5b).**  The cost model below was
+written against *Python* timings; the production yardstick is the C++ `traceCurvedGround` at
+**0.449 µs/photon** with a 29.5 s / 214 MB build cached on disk.  Measured on identical photons:
+the inversion leg is 18.3 µs (24 nodes), 52.7 µs (64), 110.9 µs (128), 201 µs (256); the table's
+warm lookup is 196–252 µs at a stored height and 2.1–3.3 ms between heights, with a
+**10.0–18.1 s median cold build per observer altitude** (95th 27–47 s) — one build per photon on
+this record.  Accuracy trades places with the sample: in the bulk the 128-node leg is 20× better
+than the table (1.3 mm vs 26 mm), on the 15 hardest tail photons the table is 12× better
+(3.9 mm vs 46 mm), and at **256 nodes the leg is better than the table on every photon measured**.
+The table's production advantage is the compiled constant factor plus amortisation across photons
+that share a direction.
+
+
+The choice between the two routes is not "which is more accurate" but a cost model
+plus two open requirements.  Let `N` be photons and `D` distinct (θ, h_obs)
+directions:
+
+```text
+table      :  D × cold  +  N × cached
+inversion  :  N × 318 µs          (uniform, no cold case)
+
+original table  (207 µs cold / 170 µs cached)  -> table wins iff  N/D > 1.4
+split candidate (277 ms cold / 371 µs cached)  -> inversion wins for every N, D
+compiled inversion (~30–60 µs projected)       -> inversion wins for every N, D
+```
+
+Measured inputs to that model (`Result.md` M4c and M5): 170.1 µs / 207.3 µs (original
+table, cached / new zenith), 370.8 µs / 276.8 ms (split candidate), 318 µs (inversion,
+20 000 photons, `brent` cap 30).
+
+**Where the table still wins**
+
+1. cached throughput — 170 µs vs 318 µs — for workloads with strong direction reuse
+   (`N/D > 1.4`);
+2. interpolated direction at footprint nodes, 2.5e-4 µrad; but that figure is against
+   the MP control *at grid nodes*, so it excludes zenith interpolation and carries the
+   same model-versus-tracer difference as the stored values;
+3. a one-call-per-photon-bunch shape inside the C++, until the sweeps are compiled.
+
+**Where the inversion is the better engineering answer**
+
+1. no rebuild per geometry, no node grid, no convergence gate: the M4b-2 / M4c class
+   of failure cannot occur;
+2. accuracy is a chosen tolerance per photon, not an emergent property of a node
+   budget;
+3. clean path length and timing (8.7 mm worst, no position crosstalk) and a position
+   that is exact by construction;
+4. uniform cost — no cold case that is 10³× a warm one;
+5. the control is `ExactTracer`, photon by photon, not another table.
+
+**Acceptance criteria added to the gates below**
+
+* **M5b** must run the three-way head-to-head on identical photons and the same
+  atmosphere model — table lookup, `ExactTracer`, inversion — reporting per-photon
+  wall time with the table's cold/warm split kept separate and the build excluded,
+  plus position, direction and path length against the tracer.  The comparison is
+  like-for-like or it is not evidence.
+* **M5c** must beat the table's *cached* per-photon cost (170 µs) in addition to its
+  accuracy gate; a compiled inversion that is only as fast as the numpy version does
+  not change the decision.
+* Neither gate may be closed by mixing samples: the table's control grid and the photon
+  record are different footprints (990 cells, production model, versus 20 000 photons,
+  primary model), and removing that difference is the first task of the head-to-head.
+
+### What survives from M4, what is retired
+
+| keep | retire (implementation route) |
+|---|---|
+| the contract: `u = n r`, `p` invariant, primary vs production model, above-grid policy, extinction handling | the M4b-2 node-convergence ladder and its gates |
+| the control set and the metric targets | the Chebyshev join rules and the split-candidate machinery |
+| the regularized `t = √(d + a²) − a` substitution | the table as the source of truth |
+| the M4f instrumentation proposal (still unapproved) | — it stays proposed, but leaves the critical path |
+
+### C++ implementation plan (proposal)
+
+1. port `_leg_quadrature`, `_u_rise` (the stable Δu) and the 50-node primary spline
+   as one allocation-free scalar function;
+2. the three branches, with the perigee depth as the branch-2 variable;
+3. Brent/Dekker root find with the inner-half safeguard and a per-entry freeze; the
+   sweep cap follows from the tolerance budget, not from a fixed constant;
+4. one photon per thread — the natural parallel unit, unlike the table's grid build;
+5. caching: the only reusable object is the (h_obs, h_p, q) predictor grid, keyed by
+   model + tolerance.  The per-photon inversion has no cache key, which replaces the
+   M4d LRU discussion for the production path;
+6. gates: the same three-way comparison against `ExactTracer` on the same 10⁵ control
+   set, plus a timing gate (≥10× the C++ tracer at centimetre accuracy).
+
+### Budget derivation (for review)
+
+* `δs ≈ s·δθ`; centimetres at `s` = 1.4e6 m ⇒ `δθ` ≤ 4e-7 deg;
+* sweeps = log₂(bracket / δθ) ≈ 20–28 from a ±2° chord bracket;
+* measured per-sweep cost ≈ 10.5 µs at 20 000 photons in numpy, ≈90 % of it array
+  overhead; compiled scalar projections 5–10× single-thread, 30–100× threaded;
+* the numpy floor at centimetre accuracy is ≈230 µs/photon, so the 10–100 µs target
+  **requires the compiled port**, not a setting.
+
+### Milestones and gates (pre-registered)
+
+| id | content | gate |
+|---|---|---|
+| M5a | photon record (generator) — done | reciprocity ≤ 1e-4 m, radius landing ≤ 1e-4 m, drift ≤ 1e-9 |
+| M5b | forward lookup vs `ExactTracer` on 10⁵ photons **plus the three-way head-to-head** — **run 2026-12-17**, `Result.md` §M5b | inverse (the stress test): δθ ≤ 1e-2 deg **pass** (2.33 µrad), `\|δs\|` ≤ 1 cm **pass** (8.05 mm), 0 refusals **pass**.  Production leg (decision 1): `\|δs\|` **16.8 m at 24 nodes**, 46 mm at 128 nodes — **fail** against the reviewer's `L_opt` ≤ 3 cm.  Per-photon wall time with the table's cold/warm split separate: reported |
+| M5c | compiled implementation | **re-based by decision 4**: same accuracy on the same set, and measured against the **C++ yardstick 0.449 µs/photon** (`traceCurvedGround`), not the Python 170 µs.  Deferred until M5b's accuracy case is closed |
+| M5d | predictor independence | bracket placed within 1° for ≥99 % of photons; results inside the M5b gate with the predictor disabled.  **Not applicable to the production shape** (no root find, no bracket); it applies only to the retained inverse |
+| M5e | shower-level integration | re-defined by decision 1: the production shape is the leg, so the integration question is the impact / telescope-plane crossing, not θ |
+| M5f | extinction on: τ to 1 %, the group optical path, the perigee sum rule | decision 3: τ ratio within 0.99–1.01 at every photon, and the group index (not the phase index) used for timing |
+
+### Open questions for the reviewer
+
+**All four were answered on 2026-12-17; the answers and their consequences are recorded under
+*Reviewer decisions* above.**  The questions are kept verbatim for provenance:
+
+1. Does the production C++ need the sight zenith θ at all, or only `s`, `L_opt` and
+   the arrival time?  Only θ is expensive.
+2. Does the grazing tail need centimetres, or is centimetre up to ≈200 km with metres
+   beyond acceptable?  A 7× tolerance relaxation saves ≈6 sweeps.
+3. Is `L_opt` needed at centimetre level, or only `τ` to ≈1 %?
+4. Approve the compiled port (numba first; C++ only if it must live in the C++ side)?
+
+### Revision note on the M4 sections
+
+`## M4b update` … `### M4f` are retained as the **accuracy reference** for the table
+formulation.  They are no longer the implementation route; that is M5.  Nothing in
+the M4 sections is withdrawn as a measurement.

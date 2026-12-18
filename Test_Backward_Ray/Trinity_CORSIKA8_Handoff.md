@@ -1,3 +1,689 @@
+# Trinity_CORSIKA8_Handoff.md — session handoff: M5, the forward inversion
+
+Written 2026-12-17 by the assistant session that produced it, for the next AI session
+(and the human reviewer) to continue.  Companion documents, all in this directory:
+
+* `Plan.md` — design, decisions, pre-registered gates.  **Read `## M5` (line ≈586) and
+  its `### Decision block: inversion versus the table` (line ≈609) first.**
+* `Result.md` — measured numbers per milestone.  **Read `## M5` (line ≈2252), especially
+  `### Three-way comparison: table lookup, exact tracer, forward inversion` (line ≈2431).**
+* `README.md` — index level: `## Forward lookup (M5)`, the pinned inputs table, and an
+  `### M5 status` blurb at the end.
+
+This handoff exists because the session changed the *implementation route* for the
+curved-ray table in CORSIKA 8: from “build a (zenith, h_obs) table and interpolate
+along stored paths” (M4) to “invert the regularized spherical quadrature per photon”
+(M5).  The M4 route is retained as the accuracy reference; nothing measured there was
+withdrawn.
+
+---
+
+## 0. Read this first — 30-second orientation
+
+* **What M5 is.**  Given where a photon *is* in the atmosphere (emission altitude
+  `h_p`, horizontal coordinate from the detector `x_p = (R_E + h_p) sin φ`) and the
+  detector altitude `h_obs`, return the arrival state: sight zenith at the detector,
+  local zenith at the emission point, geometric path length `s`, optical path
+  `L_opt`.  No table, no interpolation nodes, no ODE integration — one regularized
+  Gauss–Legendre leg per photon plus a 1-D root find.
+* **Status.**  Method validated against `ExactTracer` on 20 000 photons: 0 refused,
+  sight zenith ≤ 2.29 µrad (95th 0.073), geometric path ≤ 8.7 mm (95th 0.45 mm), at
+  **318 µs/photon = 20× the tracer**.  Gate passed (`Plan.md` §M5 milestones).
+* **What is *not* done.**  No compiled port (numba/C++), no extinction-on τ/L_opt
+  validation, the table predictor is untuned, no shower-level test, and the
+  **like-for-like head-to-head** (table lookup vs tracer vs inversion on *identical*
+  photons) has not been run.  That last one is the experiment that closes the
+  table-versus-inversion decision; it is scoped as the first task of M5b.
+* **The one relationship to remember.**  `δs ≈ δpos ≈ s·δθ`.  Everything about
+  tolerances follows from it; see §4 and §5.
+* **Do not** run bare `python`/`python3` for scripts: `/usr/bin/python3` is 3.6.8 with
+  numpy 1.14 and no numba.  Use
+  `/uufs/chpc.utah.edu/common/home/u1520754/miniconda3/bin/python` (3.13.2, numpy 2.3.4,
+  numba 0.62.1, scipy 1.16.3).  The notebook kernel is the conda env `jupyter_env`.
+
+---
+
+## 0b. M5b has since been run (2026-12-17) — read this before §1
+
+Four reviewer decisions were taken and the like-for-like head-to-head was executed.  The state
+is now:
+
+* **θ is not needed on the production path.**  `traceCurvedGround(x0,y0,z0, dx,dy,dz, λ)`
+  (`Cherenkov.inl:2719`) takes the photon's own direction as an input, so `sin θ = p/u(h_obs)`
+  is arithmetic; `cherenkov_hits.csv` stores the direction explicitly and carries no θ column.
+  The position→θ root find is skipped on the production path and retained only as the M5
+  validation stress test (`forward_state`).
+* **The M5 "8.7 mm" was an artifact of the inverse.**  Given the same θ — the production shape,
+  which is what the C++ asks — the M5 default of 24 quadrature nodes is **16.8 m** off at the
+  worst photon; 128 nodes give 46 mm; the reviewer's `L_opt ≤ 3 cm` is **not met by the leg at
+  any measured setting**.  Mechanism: the integrand's scale `a = √(margin/u′)` is centimetres
+  near the horizon while the leg spans 10⁴–10⁶ m, so the Gauss nodes never resolve `t ≲ a`.
+  Splitting at the spline knots does not help (worse, in fact).
+* **Accuracy trades places with the sample.**  On the *bulk* (210 stratified photons) the 128-node
+  leg is 20× better than the table on path length (1.3 mm vs 26 mm, the table's floor being
+  ~5e-5 m); on the 15 *hardest* tail photons the table is 12× better (3.9 mm vs 46 mm), and only
+  the **256-node** leg (201 µs, no build) beats it there (1.6 mm vs 3.9 mm) — at which point the
+  leg is better than the table on every photon measured, in both samples.  The table also
+  reconstructs the position and is up to 4.34 m off where the leg takes it as an input.
+  Its costs: a **cold build per observer altitude** (10.0 s median on kp064, 18.1 s on kp108;
+  95th 27–47 s — 100 000 builds for this record), 196–252 µs per stored-height lookup and
+  2.1–3.3 ms between heights.  Its production advantage is the compiled constant factor
+  (0.449 µs with the build cached) and amortisation across photons sharing a direction.
+* **The yardstick is 0.449 µs/photon, not 170 µs.**  The C++ table + integration costs 0.449 µs
+  with a 29.5 s / 214 MB build cached on disk (`corsika/applications/README_CHERENKOV.md`
+  §13.2), so an 18 µs numpy leg is ~40× *slower* than the table it would replace.  The
+  inversion's case is memory, no build, no refusal classes, no grid floor, tolerance-driven
+  accuracy — not speed.  No compiled port yet (decision 4).
+* **New artifacts**: `tbr/forward_inversion.py` (the M5 code, importable, notebook-equivalent
+  and guarded by a test), `scripts/m5b_headtohead.py`, `slurm/m5b_headtohead.sbatch`,
+  `results/M5b_headtohead.csv` (230 rows), `tests/test_m5b_*.py` (8 tests).  Suite: 134 passed,
+  4 skipped (the pre-existing C++-dump skips).  The 13.6 MB per-photon npz lives on scratch
+  (`$SCRATCH/tbr/M5b_headtohead.npz`), not in git.
+* **Note for the human**: the notebook's cell 3 currently holds the *pre-brent*
+  `illinois`/`secant` polish (`solve_sight` accepts no `"brent"`), while `tbr/forward_inversion.py`
+  and every M5 number in these documents are the `brent` variant (Result.md M5's solver history:
+  fallbacks 77 → 1 per 400 photons, `|δs|` max 0.023 → 0.0065 m).  The notebook is the
+  development surface and the module is the frozen extraction, so they are allowed to differ;
+  the anti-drift test compares the *quadrature* exactly and skips the solver-dependent check
+  while the variants differ.  Re-paste the brent cell if the notebook is meant to match the
+  record that produced `forward_lookup_check.npz`.
+* **Next**: M5f (extinction on: τ to 1 %, the group index, the perigee sum rule), the downward
+  branch (`DownwardTable`, 16 174 photons here), and the leg's convergence fix (a graded grid in
+  `t` — proposed, not measured).
+
+---
+
+## 1. Where the work stands
+
+The bench (`tbr/`) was built to test whether a curved-ray table can replace the
+straight-line geometric lookup the C++ uses today.  M1–M3 established the atmosphere
+chain, the exact tracer and the 10⁵ control set.  M4 built the table and then spent
+M4a…M4f discovering that its accuracy is *grid-limited*: node-count convergence never
+cleared its floor (M4c: every 500→1000 and 1000→2000 cell floor-limited, no observed
+order), the historical downward order failures (2.008, 2.459) remain, the split
+candidate costs 276.8 ms cold per new zenith, and the recorded-hit replay is blocked
+because the CSV carries no emission x/y coordinates (M4f).
+
+This session added **M5**: instead of tabulating the ray, invert it.  The formulation
+reuses the table's own mathematics — the `t = √(d + a²) − a` regularisation of the
+integrable `1/√(r − r_turn)` singularity — generalised from the reference cell's toy
+exponential atmosphere to the **primary spline** model, and adds a root find for the
+sight zenith.
+
+Deliverables produced this session (all inside this directory unless noted):
+
+| artifact | what it is |
+|---|---|
+| `SphericalRayTracingRegularizedQuandrature.ipynb` | the working notebook (cells pasted and run during the session; 2.5 MB) |
+| `random_photons_exact.npz` | the photon record: start + end state of each backward ray, from `ExactTracer` |
+| `forward_lookup_check.npz` | the M5 validation output: per-photon exact vs inversion vs straight chord |
+| `TestCurveTable.ipynb`, `TestCurveTableExact.ipynb` | the earlier M4-era notebooks, kept for reference (see §5 trap 15) |
+| `Plan.md`, `Result.md`, `README.md` | updated with the M5 sections, the decision block and the three-way comparison |
+
+The five notebook cells, in the order they were written (they are the operational
+content of M5, so a continuation should read them before changing anything):
+
+1. **Generator** — random photons, three sampling modes, exact backward trace,
+   stores start/end + target + timings → `random_photons_exact.npz`.
+2. **Path-density heat map** — bins the *traced paths* (needs a re-trace, see §5 trap 1).
+3. **Production-point heat map** — bins only the stored end points; no tracing at all.
+4. **Forward lookup** — the M5 core, `SOLVER ∈ {brent, bisect, table}`, writes
+   `forward_lookup_check.npz`.
+5. **Error maps + timing plots** — the reference cell's layout applied to the
+   inversion (3-panel comparison rows, coverage hatching, tolerance contour,
+   time-vs-distance with 16–84 % bands, speed-up and accuracy panels).
+
+---
+
+## 2. What this session did, in order
+
+**2.1 Generator cell (exact tracer photon record).**  Photons start at the detector on
+the +x axis, `(R_E + h_obs, 0, 0)`, and are traced **backward** out of it with
+`tbr.exact_tracer.ExactTracer`.  Termination: for `SAMPLING_MODE="angular"` the ray
+stops at `H_TOP = 120 km` or at `H_GROUND = 1.5 km`, decided by the turning radius of
+the Bouguer invariant (`turning_radius(..., r_lo=R_E+ground, r_hi=R_E+h_obs)`: if it
+returns the ground radius, the ray hits the ground).  For `"log"`/`"linear"` the ray
+stops at the sampled production altitude instead.  Validation printed by the cell:
+reciprocity ≤ 1.9e-4 m, `|r_end − target|` ≤ 4.8e-5 m, drift ≤ 1.6e-9 (see §4).
+Settings: `H_OBS 3.0–3.1 km`, zenith 0–100°, azimuth 0–360°, `R_E = 6371 km`,
+`MAX_STEPS = 200 000`, `MAX_PATH_KM = 3000`.
+
+**2.2 “Do the photons use the real refractive-index table?”**  Yes and no, and this
+matters for any comparison: the tracer evaluates `n(h) = 1 + N(h)` from the **primary
+spline** of the real `atmprof6.dat` (50 nodes, 0–120 km, cubic term with denominator 3,
+analytic `dN/dh`), not from a lookup grid and not from the exponential.  The numba
+table cells in `TestCurveTable.ipynb` use the **toy exponential**
+(`N0 = 315e-6`, `H_SC = 7.35 km`), which differs from the real profile by up to
+**3.27e-5 in (n−1), i.e. 11.6 % relative**, and by a factor 3.4 at 119 km.  Any
+table-versus-photon comparison built on the exponential is therefore measuring a
+profile mismatch as well as a curvature error.  `make_model("production")` is the
+third variant (the C++ as built: 0.01 km grid, `h²/6` factor, 10 m piecewise-constant
+slope); it differs from the primary by ≤ 1.25e-7 in N (3.7 % relative worst).
+
+**2.3 Added `SAMPLING_MODE = "angular" | "log" | "linear"`.**  The positional modes
+draw the production point and invert the *straight chord* for the launch zenith
+(`straight_x_reach_x`, `zenith_from_target_x` — the same convention as the reference
+sampling cell), then trace exactly.  Because refraction bends more than the chord, the
+exact landing moves from the request by median 9 m / 95th 9.9 km / max 34.4 km in log
+mode (3.6 km / 29 km / 38.7 km in linear mode) — the stored point is always the exact
+landing, the target is only a predictor.
+
+**2.4 Heat maps.**  Path-density maps need the trajectory, which the record does not
+store, so the cell re-traces with `h_targets = linspace(ho, end_h, 64)`.  Measured cost
+of that: ~30 ms/photon (vs ~6–12 ms for the base trace), dominated by `trace()`'s
+per-step scan over all pending targets plus one bisection per landing at
+`tol_radius_m = 1e-4 m`.  Recorded for reuse: the production-point map needs no tracing
+at all (2 rows in angular mode — degenerate; a real distribution in log/linear mode).
+
+**2.5 The forward lookup (the M5 core).**  Built from the reference cell's method,
+generalised to the primary spline:
+
+* the stable `Δu` (`_u_rise`) is the one new piece: `rise + f·[(N_hi − N_low)·r_hi +
+  N_low·rise]`, so no two Earth-sized numbers are subtracted (the reference cell's
+  `expm1` form is exponential-specific);
+* three monotone branches, one root-find variable each (§3);
+* a vectorized bracketed root find with per-entry freezing.
+
+**2.6 Solver history — this is where most of the session went.**  In order:
+
+1. `bisect` from the full `[0, x_max]` bracket (90°): correct, 471 µs, 0 fallbacks.
+2. Illinois/secant from the same full bracket: **unusable** — 95th 4 600 µrad, max
+   47 mrad, bias +565 µrad.  Bisection is optimal per sweep in θ, and a residual-based
+   convergence test certifies θ values degrees away from the root where `dφ/dθ → 0`.
+3. `secant` = straight-chord predictor (±2°) + Illinois polish + full-bracket
+   bisection fallback: accurate (θ ≤ 1.19 µrad, `|δs|` ≤ 0.023 m at 400 photons) and
+   faster (222–297 µs) but ~19 % of photons fell back to a 30-sweep bisection.
+4. `brent` = the same predictor + the Brent/Dekker safeguard (accept an interpolation
+   step only if it lands in the inner half of the bracket): fallbacks 77 → **1** per
+   400, `|δs|` max 0.023 → 0.0065 m, 452 µs at 400 photons / 318 µs at 20 000.
+5. `table` = cached θ(h_obs, h_p, q) predictor (6×24×21 nodes, built vectorized in
+   ~0.4 s) + the same polish: **correct but not yet profitable** (347/400 fall back,
+   8 781 µs) until the grid is finer.
+
+**2.7 Tuning sweeps, and the finding that governs the cost.**  The tolerance is *not*
+the cost driver (x_tol 9e-8 → 1e-3 deg: 472 → 485 µs, while `|δs|` max went 6.5 mm →
+37.9 m); the sweep **cap** is.  Lowering the cap backfires below ~22 because the
+residual net fires and re-solves on the full bracket (cap 16 → 587 µs, 237 fallbacks;
+cap 12 → 664 µs, 393).  `QUAD_NODES` 24 → 16 is free; 12 costs 3.8 µrad; ≤ 8 is
+bisection-limited.
+
+**2.8 Documentation.**  `Plan.md` gained `## M5` (decision, why, keep/retire, C++ plan,
+budget derivation, M5a–M5e gates, four reviewer questions, a revision note at the M4b
+heading), a **decision block** with the cost model and the M5b/M5c acceptance criteria;
+`Result.md` gained `## M5` (build, control, gate, accuracy, speed, conditioning law,
+solver variants, the walls the table never had to face, what is not done) and the
+**three-way comparison table**; `README.md` gained `## Forward lookup (M5)`, two pinned
+inputs rows and an `### M5 status` blurb.
+
+---
+
+## 3. The M5 contract, the code, and every setting
+
+### 3.1 Public API
+
+```python
+theta, theta_emit, s, L_opt, ok, phi = forward_state(h_obs_km, h_p_km, x_p_km)
+```
+
+* `h_p_km` emission altitude ASL; `x_p_km` horizontal coordinate from the detector,
+  `x = (R_E + h_p) sin φ` (the `sample_true_x` convention); `h_obs_km` detector altitude.
+* returns `theta_sight_deg` (the line-of-sight zenith at the detector — what a table
+  needs), `theta_emit_deg` (local zenith at the emission point), `s_m`, `L_opt_m`,
+  `ok` (reachable), `phi_rad` (the input central angle, returned for checking).
+* Vectorized over photons; `ok=False` entries return NaN in the angle/path columns.
+  Asking for a *position* returns the input exactly — the emission point is an input,
+  not a reconstruction.  That asymmetry with the table is the single most important
+  thing to keep in mind when comparing the two (see §6).
+
+### 3.2 Internals (names to search for)
+
+`_N_and_dNdh`, `_u_and_uprime`, `_u_rise`, `_leg_quadrature`, `prepare_query`,
+`_slice_query`, `forward_from_theta`, `_turned_legs`, `_solve_bracketed`,
+`_solve_iterative`, `_solve_from_guess`, `_solve_from_chord`, `_solve_from_table`,
+`_sight_table`, `_interp3`, `solve_sight`, `forward_state`.
+
+### 3.3 The three branches (φ increases with `x` in each)
+
+| # | case | variable `x` | bracket | limit |
+|---|---|---|---|---|
+| 1 | emission above the detector, direct sight line | `θ` | `[0, 90]` | horizontal sight line |
+| 2 | emission above the detector reached **after a perigee** | perigee depth below the detector | `[0, h_obs − H_GROUND]` | perigee on the ground |
+| 3 | emission below the detector | `180 − θ` | `[0, asin(u_p/u_obs)]` | chord tangent to `r_p` |
+
+Branch 2 is not optional: 5 of 300 angular-mode photons launched below the horizon
+turned above the ground and reached 120 km (the ground/turn boundary at `h_obs ≈ 3 km`
+is ≈91.2–91.5°, so “below the horizon” ≠ “hits the ground”).  On branch 2 the root-find
+variable is the perigee depth, so `u` at the perigee **is** the invariant `p` and no
+inner solve is needed.
+
+### 3.4 Stability devices (do not “simplify” these away)
+
+* `Δu` exactly as written above (never `u(r) − u(r_low)`).
+* `margin = 2·u·sin²((θ − 90)/2)` (never `u − p` directly).
+* `t = √(d + a²) − a` computed as `d / (√(d + a²) + a)`, then `d = t(t + 2a)`.
+* `u = p + delta` exactly, with `delta = margin + Δu`.
+* the spline lookup clips `h` to `[0, 120]` and returns `N = dN/dh = 0` at/above 120 km
+  (the tracer's above-top policy), so the two sides agree bit-for-bit there.
+
+### 3.5 Settings block (defaults and what each one does)
+
+| setting | default | meaning |
+|---|---|---|
+| `SOLVER` | `"brent"` | `brent` (aliases `secant` / `illinois`), `bisect`, `table` |
+| `SOLVE_STEPS` | 30 | sweep cap (`bisect`: fixed; polish: cap) |
+| `SOLVE_XTOL_DEG` | 9e-8 | resolved θ bracket [deg]; **4e-7 is the centimetre-consistent value** |
+| `SOLVE_XTOL_KM` | 1.4e-9 | same, for the perigee-depth branch |
+| `SOLVE_PHI_RTOL` | 1e-12 | residual alternative to the width test |
+| `QUAD_NODES` | 24 (16 measured equal) | Gauss–Legendre nodes per leg |
+| `MARGIN_TOL_M` | 1e-6 | margin below zero still counted reachable |
+| `SECANT_BRACKET_DEG` | 2.0 | half-width around the chord prediction |
+| `SECANT_BRACKET_KM` | 0.2 | same, for the perigee depth |
+| `TABLE_POLISH_STEPS` | 30 | polish cap for `brent` / `table` (0 = pure table) |
+| `TABLE_RESID_RTOL` | 1e-6 | safety-net threshold for the full-bracket re-solve |
+| `TABLE_N_OBS` / `PROD` / `Q`, `TABLE_Q_POWER` | 6 / 24 / 21 / 2.0 | predictor grid; `q` is clustered toward the tangent |
+| `TABLE_BRACKET_DEG` / `KM` | 1.0 / 0.05 | bracket around the interpolated predictor |
+| `H_GROUND_KM` | 1.5 | must match the photon record (asserted at load) |
+| `CHUNK` | 2000 | photons per timing chunk |
+
+### 3.6 Output file `forward_lookup_check.npz`
+
+Keeps every key the earlier cells read — `h_obs_km`, `h_p_km`, `x_p_km`,
+`theta_exact_deg`, `theta_fast_deg`, `theta_straight_deg`, `theta_emit_exact_deg`,
+`theta_emit_fast_deg`, `s_exact_m`, `s_fast_m`, `L_exact_m`, `L_fast_m`, `ok_exact`,
+`ok_fast`, `fast_runtime_s`, `exact_runtime_s`, `quad_nodes`, `bisect_steps`, `mode` —
+and adds `solver`, `table_polish_steps`, `table_nodes`.  The error-map cell and the
+timing cell therefore run unmodified; the timing cell prints `solver=…` in its header
+line.  **Set `SAVE = True` in the forward-lookup cell to regenerate it**; several
+downstream cells read it from disk.
+
+### 3.7 The validation print, and how to read it
+
+The forward-lookup cell prints, for the same photons:
+
+```text
+=== Sight zenith at the detector |error| (urad), median / 95th / max ===
+  regularized quadrature : <the M5 numbers>          <- what you are judging
+  straight chord         : <114 / 1997 / 5882 urad>  <- the no-refraction scale
+  bias (quadrature)      : <±0.002 urad>
+=== Local zenith at the emission point |error| (urad) ===
+=== Path length |error| (m) ===        geometric s and optical L_opt
+=== Equivalent position error at the emission point, s * dtheta (m) ===
+=== Is curving worth it? (straight / quadrature) ===
+=== Timings ===                        us/photon, tracer ms/photon, speed-up
+  <SOLVER>: N entries re-solved on the full bracket   <- the safety net; ~0 with brent
+```
+
+Read the **path-length** line as the accuracy of the physical output, the
+**equivalent position** line as `s·δθ` (a direction diagnostic, not a position), and the
+**fallback count** as a health check: with `brent` it should be a handful per 20 000,
+not 19 %.
+
+---
+
+## 4. Every measured number from this session (copy-ready)
+
+### 4.1 Photon record — generator vs its own physics (`random_photons_exact.npz`)
+
+| check | value |
+|---|---|
+| photons | 2 000 (subsets 300 / 400 / 20 000 used) |
+| reciprocity: forward re-trace back to the detector | median 2.06e-5 m, **max 1.9e-4 m** |
+| `|r_end − (R_E + h_target)|` | **≤ 4.8e-5 m** |
+| Bouguer-invariant drift | relative ≤ 1.6e-9; absolute ≤ 2.0e-3 m |
+| `ExactTracer` cost | 6.32–6.37 ms/photon |
+| termination statuses seen | `ok`, `ground` only |
+| turned (perigee) rays, angular mode | 5 of 300 |
+| ground/turn boundary at `h_obs ≈ 3 km` | ≈91.2–91.5° |
+| log-mode `|x_end − x_target|` | median 9 m, 95th 9.9 km, max 34.4 km |
+| linear-mode `|x_end − x_target|` | 3.6 km / 29 km / 38.7 km |
+
+### 4.2 Forward lookup accuracy — 20 000 photons, `SOLVER="brent"`, cap 30
+
+| quantity | 50th | 95th | max |
+|---|---|---|---|
+| sight zenith at the detector `|δθ|` (µrad) | 0.00058 | 0.073 | 2.29 |
+| local zenith at the emission point (µrad) | 0.00057 | 0.048 | 0.247 |
+| geometric path length `|δs|` (m) | 8.4e-6 | 4.5e-4 | **8.7e-3** |
+| optical path `|δL_opt|` (m) | 2.7e-5 | 3.5e-3 | 0.041 |
+| equivalent position `s·δθ` (m) | 1.0e-5 | 0.022 | 2.60 |
+| straight chord `|δθ|` (µrad) | 114.3 | 1997 | 5882 |
+| straight chord `s·δθ` (m) | 2.78 | 661.8 | 6750 |
+
+Split: 16 742 photons emitted above the detector (θ 95th 0.095 µrad, `s` 95th
+3.7e-4 m), 3 258 below it (θ 95th 0.005 µrad, `s` 95th 1.1e-3 m).  The quadrature beats
+the chord for **100 %** of photons, by ≈5.7e3 (median ratio) to ≈1e10 (max ratio).
+**Refused: 0.**
+
+### 4.3 Forward lookup accuracy — 400-photon record (the tuning sample)
+
+| configuration | µs/photon | `|δs|` 50/95/max (m) | fallbacks /400 |
+|---|---|---|---|
+| `bisect`, 30 sweeps, full bracket | 471 | 2.6e-5 / 0.0026 / 0.0083 | 0 |
+| `brent`, cap 30, `x_tol` 9e-8 | 452 | 2.3e-5 / 0.0016 / 0.0065 | **1** |
+| `secant` (pre-brent), cap 8 | 297 | 1.4e-5 / 0.0028 / 0.0226 | 77 |
+| `table`, 6×24×21, cap 8 | 8 781 | 1.6e-5 / 0.021 / 0.175 | 347 |
+| Illinois from the full bracket | — | unusable | — |
+
+θ for `brent`/`bisect`/`secant` at 400 photons: 0.0006–0.0008 / 0.062 / 1.19 µrad.
+Illinois from the full bracket: 95th 4 600 µrad, max 47 mrad, **bias +565 µrad**.
+
+### 4.4 Timing — 20 000 photons
+
+| method | µs/photon | note |
+|---|---|---|
+| forward inversion, `brent` cap 30 | **318** | θ max 2.29 µrad, `|δs|` max 8.7 mm |
+| forward inversion, `secant` cap 8 | 222 | `|δs|` max 0.836 m, ≈3 700 fallbacks |
+| straight chord | 0.066 | 114–5882 µrad off |
+| `ExactTracer` | 6 373 | the reference |
+
+Speed-up: 20× (brent) to 29× (secant) over the tracer.
+
+### 4.5 The tuning sweeps that produced the defaults
+
+| knob | values → µs/photon (400 photons) | accuracy response |
+|---|---|---|
+| `SOLVE_XTOL_DEG` | 9e-8 → 472; 1e-4 → 485; 1e-3 → 484 | `|δs|` max 6.5e-3 → 7.7 → 37.9 m |
+| `TABLE_POLISH_STEPS` (cap) | 30 → 472; 22 → 426; 16 → 587; 12 → 664 | `|δs|` max 0.0065 / 0.05 / 0.53 / 0.27 m; fallbacks 1 / 1 / 237 / 393 |
+| `QUAD_NODES` | 24 → 441; 16 → 327; 12/25 steps → 223; 8/10 → 89; 4/10 → 64 | θ 95th 0.06 / 0.21 / 0.50 / 730 / 730 µrad — bisection-limited below 8 nodes |
+
+Reading: the tolerance is **not** the cost driver; the sweep **cap** is; 16 nodes is
+free; and lowering the cap below ~22 costs more than it saves because the residual
+safety net then fires.
+
+### 4.6 The M4 table's own numbers (for the comparison; all from `Result.md` M4a/M4b-2s/M4c)
+
+| item | value |
+|---|---|
+| original table lookup, cached zenith | 170.1 µs median, 183.2 µs p95 (5 880 calls/s) |
+| original table lookup, new zenith (cold) | 207.3 µs median, 224.6 µs p95 |
+| split candidate, cached | 370.8 µs median, 386.4 µs p95 |
+| split candidate, cold / new zenith | **276.8 ms median, 1.1877 s p95** |
+| worst position, original (M4a) | 5.3 cm at the hardest cells (×5.4 the gate) |
+| worst raw Δt, original (M4a) | 0.178 ns — **this is the `n·Δρ∥/c` crosstalk of the 5.3 cm** |
+| worst independent position (M4b-2s) | 0.00162649 m at 90.075° / 119 900 m (grazing); 0.0192599 m at 91° (table); 0.0267116 m at 86.225° (direct) |
+| worst independent direction (M4b-2s) | 0.000250581 µrad (grazing); both branches pass |
+| worst accepted over the 990-cell set | 0.996993 mm position, Δt 5.3e-3 ns (2q) |
+| measured convergence floors | 0.323–0.997 mm combined; candidate-only term 1.57–1.88 nm |
+| M4c convergence verdict | all 110 + 110 cells floor-limited, **no observed order**; not a pass |
+| M4c original-RK position failures | 20 (10.507–22.934 mm from MP); the split candidate is 0.041–0.863 mm and passes the 10 mm gate |
+| proposed (not adopted) performance limit | p95 ≤ 1 ms per lookup, no cold integration in a per-photon path; the candidate fails the cold limit by ≈3 orders |
+
+---
+
+## 5. Traps found — read before touching the code
+
+1. **`ExactTracer.trace()` gives crossings, not a trajectory.**  It returns the state at
+   the *highest* requested crossing and only the heights you ask for.  Sampling a path
+   means passing many `h_targets` (which is why the path-density cell costs ~30 ms per
+   photon), and `record_all=True` only means “record every crossing of a requested
+   height”, not “record the path”.
+2. **A turned ray crosses the detector radius twice.**  A reciprocity check that uses
+   the first crossing is wrong by 85–293 km on grazing rays; use
+   `record_all=True` + `crossing_nearest(h, detector)`.
+3. **Bisection is optimal per sweep in θ.**  Any interpolation-based solver started
+   from the full 90° bracket is *worse* than bisection near the horizon (measured:
+   4 600 µrad 95th, +565 µrad bias).  Predictor first, interpolation second.
+4. **A convergence test on the φ residual is not safe.**  Where `dφ/dθ → 0` a residual
+   of 1e-10 rad can sit 1.5° from the root.  State the tolerance in `x` (bracket
+   width) and weight the residual test by the local bracket slope (the code uses a
+   0.1 safety factor).
+5. **Illinois must return the best evaluated point**, not the bracket midpoint — the
+   midpoint after a few sweeps can be degrees from the root while the last evaluated
+   point is fine.  (This bug produced 4 600 µrad errors that looked like a physics
+   problem.)
+6. **Illinois damping must live in the weights, not in the bracket values.**  Damping
+   `f(a)`/`f(b)` themselves destroys the bracket invariant and makes the next step
+   nonsense.
+7. **The Brent safeguard shrinks the retained bracket by 0.75 per sweep, not 0.5** —
+   the code comment originally claimed a factor two; corrected in `Result.md`.  This is
+   why the sweep cap, not the tolerance, sets the cost.
+8. **The fallback can cost more than continuing.**  Below cap ≈22 the residual net
+   sends ~half the photons to a full-bracket 30-sweep bisection; cap 16 is *slower*
+   than cap 30.  Do not “save time” by lowering the cap without loosening
+   `TABLE_RESID_RTOL`.
+9. **Loosening `SOLVE_XTOL_DEG` does not reduce the time** (472 → 485 µs from 9e-8 to
+   1e-3 deg) but degrades `|δs|` linearly (6.5 mm → 37.9 m).
+10. **`x` is not always `x`.**  `crossing.x[0]` is the Earth-centred Cartesian x, not
+    the horizontal coordinate from the detector once the azimuth is non-zero.  Use
+    `hypot(y, z) = (R_E + h) sin φ`.  The record stores both (`end_x_km` vs
+    `end_x_meridian_km`); use the meridian one.
+11. **The chord's reach exceeds the exact reach for below-horizon targets** (refraction
+    bends more), so a chord-sampled target can land up to 34 km from the request.  The
+    stored end point is the exact landing; the target is only a predictor.
+12. **The reference cell's quadrature was for the toy exponential.**  Its `_u_rise` /
+    `_angular_leg` use `REFRACTIVITY_AMPLITUDE` and `SCALE_HEIGHT_KM`; reusing them
+    verbatim against the real profile silently mismatches by up to 11.6 % in `n−1`.
+    The M5 cell uses the primary spline and the stable `Δu` instead.
+13. **`H_GROUND_KM` must match the photon record** (the cell asserts it).  A mismatch
+    silently changes the perigee branch's lower bound.
+14. **`SAVE = True` is what writes `forward_lookup_check.npz`.**  Several downstream
+    cells read it from disk; a validation run with `SAVE = False` leaves stale numbers
+    for them.
+15. **Self-inflicted bugs to not repeat:** a double `180 − θ` conversion of the table
+    bracket; a perigee `target` array built only on the subset (IndexError); a
+    `if n_fix and False:` edit that silently disabled the fallback and produced 1e6 µrad
+    errors.  All three were caught only because the cell prints the three-way
+    comparison — **always read that output, never trust a timing number alone**.
+16. **Run scripts with the conda python** (see §0); `/usr/bin/python3` is 3.6.8 with
+    numpy 1.14 and no numba, and `python` is sometimes not on `PATH` at all.
+
+---
+
+## 6. The table-versus-inversion decision (the state of the argument)
+
+The question asked at the end of the session was: *is the forward inversion better than
+the current table — almost as fast, no table rebuild per geometry, and more accurate?*
+The recorded answer, which the next session should treat as the current position:
+
+**Yes on architecture and on the physical outputs; not a clean sweep.**
+
+**Cost model** (N photons, D distinct `(θ, h_obs)` directions):
+
+```text
+table      :  D × cold  +  N × cached
+inversion  :  N × 318 µs            (uniform, no cold case)
+
+original table  (207 µs cold / 170 µs cached)  -> table wins iff  N/D > 1.4
+split candidate (277 ms cold / 371 µs cached)  -> inversion wins for every N, D
+compiled inversion (~30–60 µs projected)       -> inversion wins for every N, D
+```
+
+**Where the table still wins:** cached throughput (170 µs vs 318 µs) under strong
+direction reuse (`N/D > 1.4`); interpolated direction at footprint nodes
+(2.5e-4 µrad — but that figure is against the MP control *at grid nodes*, so it excludes
+zenith interpolation and carries the same model-versus-tracer difference as the stored
+values); and a one-call-per-photon-bunch shape inside the C++, until the sweeps are
+compiled.
+
+**Where the inversion is the better engineering answer:** no rebuild per geometry, no
+node grid, no convergence gate (the M4b-2 / M4c class of failure cannot occur); accuracy
+is a chosen tolerance per photon rather than an emergent node budget; clean path length
+and timing (8.7 mm worst, no position crosstalk) with a position that is exact by
+construction; uniform cost with no 10³× cold case; and the control is `ExactTracer`
+per photon instead of another table.
+
+**The asymmetry that must not be forgotten:** the table *reconstructs* the emission
+position, so its position error is real; the inversion *takes* the position as input, so
+its `s·δθ` column is a direction diagnostic.  A “position comparison” between the two is
+meaningless unless that is stated.
+
+**Not yet settled by data:** the direction requirement and whether the compiled port is
+approved.  Both are now open reviewer questions with pre-registered acceptance criteria
+(`Plan.md` §M5, *Decision block*).
+
+---
+
+## 7. Open questions for the human reviewer
+
+1. **Does the production C++ need the sight zenith θ at all**, or only `s`, `L_opt` and
+   the arrival time?  Only θ is expensive (it is the root find); `s` and the position
+   follow from the same solve but do not need the ill-conditioned near-horizon θ.
+2. **Does the grazing tail need centimetres?**  Centimetre at every photon (including
+   `s ≈ 1.4e6 m`) forces `δθ ≤ 4e-7 deg`; centimetre up to ≈200 km with metres beyond
+   relaxes that 7× and saves ≈6 sweeps.
+3. **Is `L_opt` needed at centimetre level, or only `τ` to ≈1 %?**  Nothing in this
+   session validated τ with extinction on (`USE_EXTINCTION = False`).
+4. **Approve the compiled port?**  numba `njit` + `prange` first (the repo already uses
+   both for the table build); C++ only if the lookup must live inside the C++ side.
+   Projections: 5–10× single-thread, 30–100× threaded — estimates from the measured
+   per-sweep overhead, not benchmarks.
+
+---
+
+## 8. Next steps, with acceptance criteria
+
+| id | task | acceptance |
+|---|---|---|
+| **M5b** | the like-for-like head-to-head: `backward_table.lookup` on the photon record's own `(θ, h_obs)` pairs, `ExactTracer` on the same photons, and the inversion on the same photons, **same atmosphere model** | per-photon wall time with the table's cold/warm split separate and the build excluded; position, direction and path length against the tracer; no mixing of the 990-cell control grid with the photon record |
+| **M5b'** | 10⁵-photon accuracy run (the current record is 2×10⁴) | δθ ≤ 1e-2 deg, `|δs|` ≤ 1 cm, emission point recovered ≤ 1 cm, 0 in-domain refusals |
+| **M5c** | compiled implementation (numba first) | same accuracy on the same set, ≥10× the tracer single-thread, scaling with threads, **and faster than the table's cached 170 µs** |
+| **M5d** | predictor independence | the bracket is placed within 1° for ≥99 % of photons; results inside the M5b gate with `TABLE_POLISH_STEPS = 0` |
+| **M5e** | shower-level integration | defined once question 1 is answered |
+
+Cheap, non-blocking follow-ups the session identified:
+
+* the **cm-consistent settings block** (`SOLVE_XTOL_DEG = 4e-7`, `SOLVE_STEPS = 24`,
+  `QUAD_NODES = 16`, `CHUNK = 20000`) — expected ≈25 % faster at the same centimetre
+  accuracy;
+* the **coarse-iteration trick**: run the root find with 6–8 quadrature nodes and
+  evaluate `s`/`L_opt`/`θ_emit` once at the converged `x` with 24 nodes.  Projected
+  2–3× (318 → 120–150 µs), centimetre preserved, ~15 lines, no contract change;
+* **`table` predictor tuning**: raise `TABLE_N_PROD`/`TABLE_N_Q` (e.g. 40/41) and/or
+  `TABLE_BRACKET_DEG` to 3–4° so the fallback rate drops.
+
+---
+
+## 9. Files, paths, commands, environment
+
+### 9.1 Layout (all under `/uufs/chpc.utah.edu/common/home/u1520754/Muon_Trinity/Test_Backward_Ray`)
+
+| path | what |
+|---|---|
+| `tbr/` | the package: `atmosphere.py`, `model.py`, `exact_tracer.py`, `backward_table.py`, `geometry.py`, `grazing_split.py`, `paths.py`, `spherical_correction.py` |
+| `SphericalRayTracingRegularizedQuandrature.ipynb` | the M5 working notebook (the five cells of §1) |
+| `TestCurveTable.ipynb`, `TestCurveTableExact.ipynb` | M4-era notebooks (numba table build, exact-table build, error maps, timing plots) |
+| `random_photons_exact.npz` | photon record (3.7 MB) |
+| `forward_lookup_check.npz` | M5 validation output (1.9 MB) |
+| `backward_ray_table_exact.npz` | the M4 dense exact table (6.0 MB) |
+| `photon_timing_cache.npz`, `test_photons.npz`, `test_photons_rk4.npz` | earlier caches and records |
+| `Plan.md`, `Result.md`, `README.md`, `Trinity_CORSIKA8_Handoff.md` | the documents |
+| `scripts/m4c_*.py` | the M4c convergence / classification / benchmark scripts (reproducible from the retained 2000-node array) |
+| `tests/`, `ref/`, `config/`, `results/` | the test suite (128 tests passed at M4), reference dumps, node/angle configs, retained CSVs |
+
+### 9.2 Environment
+
+```bash
+PY=/uufs/chpc.utah.edu/common/home/u1520754/miniconda3/bin/python   # 3.13.2, numpy 2.3.4, numba 0.62.1, scipy 1.16.3
+# notebook kernel: conda env "jupyter_env"   (also present: corsika, landau310)
+# headless plotting: MPLBACKEND=Agg PYTHONDONTWRITEBYTECODE=1 $PY script.py
+```
+
+`/usr/bin/python3` (3.6.8, numpy 1.14.3, scipy 1.0.0, **no numba**) cannot run the M5
+code or the notebooks.  `python` is sometimes absent from `PATH` entirely.
+
+### 9.3 Pinned inputs and constants (also in `README.md`)
+
+* atmosphere file `atmprof6.dat` (50 nodes, 0–120 km); extinction table
+  `abstable_MODTRAN_new.dat` (105 λ × 51 h, used only when `USE_EXTINCTION = True`);
+  `tbr.paths.ATM_FILE` / `ABS_FILE` hold the absolute paths.
+* `R_E = 6 371 000 m`; Trinity observation level 2944 m; `H_GROUND = 1.5 km`,
+  `H_TOP = 120 km`, detector band 3.0–3.1 km.
+* model variants: `make_model("primary")` (the reference: corrected spline, analytic
+  `dN/dh`) and `make_model("production")` (the C++ as built).  The M5 cell uses the
+  **primary** everywhere, matching `ExactTracer`.
+
+### 9.4 Reproducing the session's results
+
+```bash
+cd /uufs/chpc.utah.edu/common/home/u1520754/Muon_Trinity/Test_Backward_Ray
+# in the notebook (kernel jupyter_env) run the five cells of §1 in order; cell 4 prints
+# the three-way validation and (SAVE=True) writes forward_lookup_check.npz, which
+# cells 5 (error maps) and 6 (timing) then read.
+# M4 scripts (unchanged this session):
+$PY scripts/m4c_convergence.py && $PY scripts/m4c_failure_classification.py && $PY scripts/m4c_benchmark.py
+$PY -m pytest -rs -q          # 128 tests
+```
+
+### 9.5 Git state to be aware of
+
+The repo working tree is **dirty well beyond this work** (338 files changed, mostly
+outside `Test_Backward_Ray/`, including deleted videos and notebooks elsewhere).  This
+session changed only three files:
+
+```text
+Test_Backward_Ray/Plan.md    | +139
+Test_Backward_Ray/README.md  |  +39 / -1
+Test_Backward_Ray/Result.md  | +246
+```
+
+`SphericalRayTracingRegularizedQuandrature.ipynb` shows as modified because the human is
+pasting the cells into it.  Commit per document with the headline numbers in the message
+(`Plan.md` §0 convention); tag `TBR-M5` only if the human wants the milestone frozen.
+
+---
+
+## 10. What NOT to do
+
+1. **Never link against CORSIKA 8** and never modify anything under `corsika/` — the C++
+   is read and transcribed; the only contact is running the installed binary and reading
+   text it writes (`Plan.md` §0).
+2. **Do not compare the photons to a table built on the toy exponential.**  The M5
+   photons carry the real profile (11.6 % difference in `n−1`).  Use
+   `make_model("primary")` on both sides, or state the mismatch explicitly.
+3. **Do not use the bare `python` / `python3`** for scripts (§9.2).
+4. **Do not “simplify” the stability devices** in §3.4 — each one exists because the
+   naive form loses precision or validity.
+5. **Do not lower `TABLE_POLISH_STEPS` below ≈22** without also loosening
+   `TABLE_RESID_RTOL`; the residual net then costs more than it saves.
+6. **Do not quote a number without a source.**  Every figure in this handoff traces to a
+   printed cell output or a named section of `Result.md`; keep that property.
+7. **Do not close a gate by mixing samples.**  The M4 control grid (990 cells, production
+   model) and the M5 photon record (primary model) are different footprints.
+8. **Do not rewrite M4's measurements** as passes or failures.  The floor-limited
+   convergence verdict and the 20 historical RK position failures stay as recorded.
+9. **Do not introduce a new pass/fail threshold** without flagging it as *proposed* (the
+   M4d/M4e/M4f precedent, and `Plan.md` §M5 question 4).
+10. **Do not trust a timing number without reading the accuracy output.**  Three separate
+    bugs this session produced plausible timings with wrong physics; the three-way print
+    caught all three.
+
+---
+
+## 11. Glossary of the session's symbols and terms
+
+| term | meaning |
+|---|---|
+| `u` | `n(r)·r`, monotone increasing in the domain; the quantity the quadrature is built on |
+| `p` | Bouguer invariant, `p = u sin θ = n r sin ψ`; constant along a ray |
+| `φ` | central angle from the detector's radial direction to the emission point (the `x` of the record) |
+| `θ` | sight zenith at the detector (the line-of-sight zenith, what the table stores); `θ_emit` is the local zenith at the emission point |
+| `h_obs`, `h_p` | detector and emission altitudes ASL [km] |
+| `x_p` | horizontal coordinate of the emission point from the detector, `x = (R_E + h_p) sin φ` |
+| `margin` | `u(h_low) − p ≥ 0`; the regularisation anchor of a leg |
+| branches 1 / 2 / 3 | direct sight line / perigee (turned) path / emission below the detector |
+| sweep | one vectorized evaluation of φ for the whole live subset of photons |
+| fallback / safety net | an entry whose polish residual is still gross is re-solved on the full bracket with bisection; the count is printed |
+| predictor vs polish | the predictor places the bracket (chord or table); the polish (Brent/Illinois) resolves `x` inside it |
+| cold / cached | a table lookup at a zenith not previously queried (cold) versus a cached one (M4c wording) |
+| `N/D` | photons per distinct direction; the ratio that decides table-versus-inversion speed |
+| `s·δθ` | the “equivalent position” diagnostic — not a reconstruction error |
+| `F_h` | the M4 per-height convergence floor, `max(F_ref,h, F_candidate,h)` |
+| MP RK | the multiprecision adaptive RK control M4 used to bound its own floors |
+| `2q` | the two-quadrature (split production/extinction) candidate of M4b-2s |
+| `ATM_FILE` / `ABS_FILE` | the pinned atmosphere and extinction files (`tbr/paths.py`) |
+
+---
+
+## Appendix A — previous handoff, retained verbatim (git HEAD, 2026-12-14)
+
+The handoff file was empty when this session began (0 bytes at 15:06).  The earlier
+handoff — roles and where to work, the public fork and commit context, the Trinity One
+timing study, and the Frisco Peak atmosphere question — is reproduced verbatim below so
+no context is lost.  It is archival: the current state of the work is sections 0–11
+above.  Recover the raw file any time with
+`git show HEAD:./Trinity_CORSIKA8_Handoff.md`.
+
+```text
 # Handoff for a new AI session
 ## CORSIKA 8 backward ray table, Trinity One timing, and Frisco Peak atmosphere
 
@@ -185,3 +871,4 @@ Attach the files relevant to the question or open the saved items by exact filen
 - **Detector significance** asks how much geometry, transmission, or timing changes images, triggers, and effective area for real showers. The smooth model gave a small net acceptance difference and nanosecond chromatic differences. Frisco Peak terrain and weather, the detected spectrum, and trigger logic remain necessary for a site-specific answer.
 
 When Kiet asks “how close are we,” the answer depends on which question he means. The split candidate met sampled absolute accuracy against validated controls, M4 remains unclosed, and the Frisco Peak detector impact still needs data. When he asks for an Agent request, make it paste-ready and give the specific observations that will let him decide whether to proceed.
+```

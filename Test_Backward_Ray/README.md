@@ -46,7 +46,11 @@ slurm/submit_all.sh --tight                      # the same, as a Slurm array
 python3 scripts/m4_table.py --model primary --nodes 4000 --convergence
 ```
 
-## The backward table (M4, partial — see Result.md M4a)
+## The backward table (M4 — accuracy reference; implementation route superseded by M5)
+
+The table work below is kept as the accuracy reference for the *table*
+formulation.  The production implementation route is now the forward inversion —
+see “Forward lookup (M5)” below and `Result.md M5`.
 
 `tbr/backward_table.py` builds the table on the `√(r−r_t)` regularisation
 (`B(v) = (q(r_t+v²)² − p²)/v²`, the C++'s own substitution), stores the exact
@@ -102,6 +106,26 @@ verdict, the largest azimuth spreads, the runtime per task).
 output file.  `ref/dp5_ref.cpp --model spline|production` integrates the same
 function as the python side, so a comparison is *one model, two integrators*.
 
+## Forward lookup (M5)
+
+`forward_state(h_obs_km, h_p_km, x_p_km)` answers the inverse of the table: given
+where a photon *is* in the atmosphere (emission altitude and horizontal coordinate
+from the detector) and the detector altitude, it returns the sight zenith at the
+detector, the local zenith at the emission point, and the geometric and optical path
+lengths — from the same regularized spherical quadrature the table is built on, with
+no table, no interpolation nodes and no ODE integration.  Three monotone branches
+cover emission above the detector, emission reached after a perigee, and emission
+below it.
+
+Measured against `ExactTracer` on 20 000 photons: sight zenith within 2.3 µrad
+(95th 0.073), geometric path within 8.7 mm (95th 0.45 mm), 0 refused, at
+318 µs/photon — 20× the tracer.  The straight chord from the same points is
+110–5900 µrad and 3 m – 6.7 km off.  `SOLVER` selects the root find (`brent`
+default, `bisect`, `table`); `Result.md M5` holds the sweep/tolerance tables and the
+`δs ≈ s·δθ` conditioning law that sets every tolerance, plus a three-way comparison
+(old table lookup / exact tracer / forward inversion) with speed per photon and the
+position, direction and path-length accuracy of each.
+
 ## Pinned inputs (what this bench was validated against)
 
 | item | value |
@@ -112,6 +136,8 @@ function as the python side, so a comparison is *one model, two integrators*.
 | binary | `corsika-install/bin/muon_cherenkov_3d`, built 2025-12-10 (matches the dirty tree) |
 | observation level | 2944 m (Trinity, from the production `metadata.txt`) |
 | Earth radius | `constants::EarthRadius::Mean = 6 371 000 m`, absolute `z = R_E + h` |
+| forward-lookup solver | `SOLVER="brent"`, `SECANT_BRACKET_DEG=2.0`, `SOLVE_XTOL_DEG=9e-8` deg (4e-7 is the centimetre-consistent value), `SOLVE_STEPS=30`, `QUAD_NODES=16` (24 measured equal), `TABLE_POLISH_STEPS=30`, `CHUNK=20000` |
+| photon record | `random_photons_exact.npz` (generator) and `forward_lookup_check.npz` (lookup vs `ExactTracer`) |
 
 The rsync'd copy under `Muon_Trinity/corsika/` has no `.git`; the commit hash
 above is the authority.
@@ -235,3 +261,40 @@ High-precision interpolation reproduces the observed low two-grid orders,
 which follow the query's phase within the Lagrange stencil. A high-precision
 replay of the tracer's same steps removes the micrometre discrepancy. No fix
 or gate change was applied; see `Result.md`.
+
+
+### M5 status
+
+The forward inversion (emission point → detector state) is validated against `ExactTracer`
+on the **100 000**-photon record: 0 refused, sight zenith ≤ 2.33 µrad, geometric path
+≤ 8.05 mm, 303 µs/photon = 21× the tracer (numpy, `brent` cap 30, 24 nodes).
+
+That number is the *inverse* (position → θ).  On 2026-12-17 the reviewer decided production
+does not need θ at all — the C++ per-photon call takes the photon's own direction as an
+input, so `sin θ = p/u(h_obs)` is arithmetic, and `cherenkov_hits.csv` stores the direction
+explicitly — so M5b measures the production shape (one leg, no root find) on the same
+photons.  M5b also found that the M5 default of **24 quadrature nodes is not converged** at
+grazing incidence: given the same θ, `|δs|` reaches **16.8 m** (the inverse had hidden this
+by absorbing the error into θ) and 128 nodes are needed to reach 4.6 cm.  The reviewer's
+`L_opt ≤ 3 cm` target is therefore **not yet met** by any measured configuration.
+
+No table and no interpolation are used in the inversion.  The table rows are measured on the
+same photons (`Result.md` §M5b): in the bulk the 128-node leg is 20× better than the table
+(1.3 mm vs 26 mm), on the 15 hardest tail photons the table is 12× better (3.9 mm vs 46 mm), and
+at **256 nodes (201 µs, no build) the leg is better than the table on every photon measured**.
+The error maps for that comparison are `plot/m5b_inversion_vs_table.png` — **five** 3-panel rows
+(geometric path, optical path at leg 128 and 256, direction, position), drawn with the notebook
+error-map cell's own code via `scripts/m5b_plot_map.py` on the **whole record** built by
+`scripts/m5b_table_map.py` with `M5B_MAP_ALL=1`: **98 499 photons** (every photon in the plotted
+plane), 30 x 25 log cells, **both branches** — 83 803 above the detector and 14 696 below it, sight
+zenith 0.50-144.88 deg, **0 refused**.  The middle panel is the curve table, the right panel is
+which method wins.  Each photon gets a dedicated table at its own `(theta, h_obs, h_p)`, which is
+what `tbr/backward_table_numba.py` makes affordable: it compiles the per-node quadrature for both
+branches (1366x measured, 11.70 s -> 0.009 s at `n_p=500, n_h=2`, machine-epsilon agreement with
+the Python build), and the full 98 499-build run takes 444.5 s against a projected multi-day Python
+run.  The **cost** side of the same comparison is `plot/m5b_time_vs_table.png` (colour = per-photon
+run time, two rows: the table's build+lookup and its warm lookup alone).  The compiled port of the
+*inversion* is still deferred: M5b must first show the inversion is at least as accurate as the
+table, whose C++ yardstick is 0.449 µs/photon plus a 29.5 s / 214 MB build
+(`corsika/applications/README_CHERENKOV.md` §13.2).  See `Plan.md` §M5
+(*Reviewer decisions*, *Decision block*) and `Result.md` §M5 / §M5b.

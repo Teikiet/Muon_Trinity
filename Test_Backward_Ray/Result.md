@@ -2249,3 +2249,665 @@ save such a file and it was not enabled retroactively. Instrumentation remains
 proposed, not approved. The grazing convergence, downward order failures and
 performance limit remain open and unadopted. No code tests were run for this
 documentation-only finding.
+## M5 — the forward inversion (emission point → detector state), no table
+
+The M4 route tabulated the backward ray on a (zenith, observer-altitude) grid and
+interpolated along the stored paths.  M5 inverts the problem instead: given where
+the photon **is** — emission altitude `h_p` and horizontal coordinate from the
+detector `x_p = (R_E + h_p) sin φ` — and the detector altitude `h_obs`, it returns
+the arrival state from the regularized spherical quadrature directly.  There is no
+table, no interpolation node set and no branch table; the accuracy reference is
+`ExactTracer`, photon by photon.
+
+Everything below is measured on the same machine and the same photon record.
+Nothing under `corsika/` was touched.
+
+### What was built
+
+* **Three monotone branches** in one root-find variable `x` (φ increases in `x` on
+  each): (1) emission above the detector, direct sight line, `x = θ ∈ [0, 90]`;
+  (2) emission above the detector reached *after a perigee*, `x =` perigee depth
+  below the detector, `[0, h_obs − H_GROUND]`; (3) emission below the detector,
+  `x = 180 − θ`.
+* **One regularized leg** per branch leg: the integrable `1/√(r − r_turn)`
+  singularity is removed by `t = √(d + a²) − a`, `d = t(t + 2a)`, the same
+  substitution the reference cell uses for the exponential profile.
+* **The stable difference `Δu` for the *primary spline*** — the one piece the
+  reference cell did not have:
+  `u(h_low + rise) − u(h_low) = rise + f·[(N_hi − N_low)·r_hi + N_low·rise]`,
+  so no two Earth-sized numbers are ever subtracted.  Its error is visible only at
+  the tracer-comparison level (`|δs| ≤ 8.7 mm` over the whole record).
+* **The API**: `forward_state(h_obs_km, h_p_km, x_p_km)` →
+  `(theta_sight_deg, theta_emit_deg, s_m, L_opt_m, ok, phi_rad)`, vectorized over
+  photons.  `forward_lookup_check.npz` keeps every key the earlier cells read and
+  adds `solver`, `table_polish_steps`, `table_nodes`, so the error-map cell and the
+  timing cell run unmodified.
+
+### The control: the exact-tracer photon record
+
+Sampling modes: `"angular"` (uniform launch direction), `"log"` and `"linear"`
+(chord-inverted target positions, `x` log-uniform / uniform).  The target draw was
+verified as a predictor only: `|x_end − x_target|` median 9 m, 95th 9.9 km,
+max 34.4 km — the stored point is always the exact landing, never the request.
+
+| check | value |
+|---|---|
+| photons | 2 000 (plus 300 / 400 / 20 000 subsets) |
+| reciprocity: forward re-trace back to the detector | median 2.06e-5 m, **max 1.9e-4 m** |
+| `|r_end − (R_E + h_target)|` | **≤ 4.8e-5 m** |
+| Bouguer-invariant drift | relative ≤ 1.6e-9; absolute ≤ 2.0e-3 m |
+| tracer cost | 6.32–6.37 ms/photon |
+| termination statuses observed | `ok`, `ground` only |
+
+Two traps recorded for reuse: a turned (perigee) ray crosses the detector radius
+**twice**, so a reciprocity check must use `record_all=True` with
+`crossing_nearest()` — the first crossing is not the detector; and the ground/turn
+boundary at `h_obs ≈ 3 km` sits at ≈91.2–91.5°, so "below the horizon" is not the
+same as "hits the ground" (5 of 300 angular photons launched below the horizon
+turned above it and reached the top).
+
+### Gate: forward lookup vs the exact tracer
+
+Pre-registered wording: *every photon in the record is answered with a sight zenith
+inside 1e-2 deg, a path length inside 1 cm, and an emission point recovered inside
+1 cm, at ≥10× the speed of `ExactTracer` on the same photons.*
+
+Result: **pass** at `SOLVER="brent"`, `TABLE_POLISH_STEPS=30` — 20 000/20 000
+photons answered, 0 refused, 20× the tracer.
+
+### Accuracy, 20 000 photons (`SOLVER="brent"`, cap 30)
+
+| quantity | 50th | 95th | max |
+|---|---|---|---|
+| sight zenith at the detector `|δθ|` (µrad) | 0.00058 | 0.073 | 2.29 |
+| local zenith at the emission point (µrad) | 0.00057 | 0.048 | 0.247 |
+| geometric path length `|δs|` (m) | 8.4e-6 | 4.5e-4 | **8.7e-3** |
+| optical path `|δL_opt|` (m) | 2.7e-5 | 3.5e-3 | 0.041 |
+| equivalent position `s·δθ` (m) | 1.0e-5 | 0.022 | 2.60 |
+
+Split by class: 16 742 photons emitted above the detector (θ 95th 0.095 µrad,
+`s` 95th 3.7e-4 m), 3 258 below it (θ 95th 0.005 µrad, `s` 95th 1.1e-3 m).
+
+The straight chord from the same emission points, for scale: `|δθ|` 114 / 1997 /
+5882 µrad and `s·δθ` 2.78 / 661.8 / 6750 m.  The quadrature is better for **100 %**
+of photons, by ≈5.7e3 (median ratio) to ≈1e10 (max ratio).
+
+Reading of the two tails, recorded because they set the interpretation:
+
+* `|δs|` max 8.7 mm is the solver's own resolution — the centimetre target is met
+  at every photon, including the grazing tail.
+* `s·δθ` max 2.60 m is **not** a solver error: it is the residual difference
+  between the quadrature and `ExactTracer` where `dφ/dθ → 0`.  It is unchanged by
+  the sweep cap (1.19 µrad max at cap 30 and at cap 22 on the 400-photon subset),
+  which is the test that distinguishes it from a resolution limit.
+
+### Speed, and what the speed costs
+
+| configuration | photons | µs/photon | `|δs|` max (m) | fallbacks |
+|---|---|---|---|---|
+| `brent`, cap 30, `x_tol` 9e-8 deg | 20 000 | **318** | 8.7e-3 | 1 |
+| `secant` (pre-brent polish), cap 8 | 20 000 | 222 | 0.836 | ≈3 700 |
+| `bisect`, 30 sweeps | 400 | 471 | 8.3e-3 | 0 |
+| straight chord | 20 000 | 0.066 | — | — |
+| `ExactTracer` (reference) | 20 000 | 6 373 | — | — |
+
+Two facts govern the cost, both measured on the 400-photon record:
+
+* **The tolerance is not the cost driver.**  `SOLVE_XTOL_DEG` 9e-8 → 1e-4 → 1e-3 deg
+  gives 472 → 485 → 484 µs while `|δs|` max goes 6.5e-3 → 7.7 → 37.9 m.  The sweep
+  count is set by the sweep **cap**, because the safeguarded interpolation shrinks
+  the retained bracket by at most 25 % per sweep (not the factor two claimed in the
+  first draft of the comment; corrected in the code).
+* **Lowering the cap is not free.**  cap 30 / 22 / 16 / 12 gives 472 / 426 / 587 /
+  664 µs with `|δs|` max 0.0065 / 0.05 / 0.53 / 0.27 m and 1 / 1 / 237 / 393
+  fallbacks: below ≈22 the residual safety net sends about half the photons to the
+  full-bracket bisection, which costs more than letting the iteration finish.  The
+  cheap knee is **cap 22** — 426 µs, `|δs|` ≤ 5 cm, 1 fallback.
+* Quadrature nodes: 24 → 16 changes nothing measurable (θ max 1.19 → 1.19 µrad on
+  the 400-photon record); 12 nodes costs 3.8 µrad; 8 nodes and below is
+  bisection-limited (386 / 730 / 766 µrad independent of the node count).  **16
+  nodes is free.**
+* The measured numpy floor at centimetre accuracy is ≈230 µs/photon.  Per sweep the
+  work is ≈15 temporaries of shape (N, 24) plus two spline evaluations, i.e. ≈90 %
+  array overhead, which is the basis of the compiled-implementation projection
+  below (proposal only, not implemented).
+
+### The conditioning law
+
+`δs ≈ δpos ≈ s · δθ`.  All three tolerances are one tolerance, and the binding one
+is the path length at the longest path:
+
+| `SOLVE_XTOL_DEG` | `δs` at `s` = 1.4e6 m | sweeps from the ±2° bracket |
+|---|---|---|
+| 9e-8 | 2.2 mm | ≈28 |
+| 4e-7 | 9.9 mm | ≈26 |
+| 1e-5 | 250 mm | ≈20 |
+
+Consequences recorded as findings:
+
+1. "1e-2 deg angle **and** centimetre position" is internally inconsistent: 1e-2 deg
+   at `s` = 1.4e6 m is 245 m of position, and 7.3 m at the median path.  Centimetres
+   require `δθ` ≤ 4e-7 deg.  The sweep count is only logarithmic in the tolerance,
+   so loosening it buys little: this is why no setting reaches 10–100 µs.
+2. Near the horizon `dφ/dθ → 0`, so a convergence test written on the φ residual can
+   certify a θ that is degrees from the root — observed: 1.5° off with a residual of
+   1e-10 rad, and a bias of +565 µrad across the record.  Every tolerance in the
+   shipped code is therefore stated in `x` (bracket width), with the residual test
+   weighted by the local bracket slope.
+3. The same conditioning explains why the θ tail cannot be removed by iterating
+   harder: it is a model-versus-tracer difference, not a stopping rule.
+
+### Solver variants measured
+
+| solver | bracket source | 400-photon cost | fallbacks (of 400) |
+|---|---|---|---|
+| `bisect` | full `[0, x_max]` (90°) | 471 µs | 0 |
+| Illinois / secant from the full bracket | — | not usable | — |
+| `brent` (chord predictor ±2°) | straight chord | 452 µs | **1** |
+| `secant` (chord predictor, cap 8) | straight chord | 297 µs | 77 |
+| `table` predictor ±1°, 6×24×21 nodes | cached θ grid | 8 781 µs | 347 |
+
+Findings:
+
+* **Standalone Illinois/secant from the 90° bracket is not usable.**  Bisection is
+  optimal per sweep in θ; the interpolation's own convergence test then certifies
+  wrong answers near the horizon.  Measured on the record: 95th 4 600 µrad, max
+  47 mrad, bias +565 µrad — worse than the straight chord in the tail.
+* **The chord predictor is sound.**  In the diagnostic over the whole record the true
+  sight zenith lies *inside* the ±2° bracket for every photon (0 misses in 400); on
+  the 20 000-photon run the residual net fired once (0.005 %).  The chord's own error
+  is at most 5 882 µrad (0.34°), so the predictor only has to place the bracket, never
+  to be accurate.
+* **The Brent/Dekker safeguard removes the failure mode.**  Accepting an
+  interpolation step only when it lands in the inner half of the bracket takes the
+  fallback count from 77 to **1** per 400 photons and improves `|δs|` max from
+  0.023 m to 0.0065 m at the same time.  Its guarantee is a 25 % shrink per sweep.
+* **The `table` predictor is correct but not yet profitable** at 6×24×21 nodes with a
+  ±1° bracket: 347 of 400 photons fall back, and the build adds ≈0.4 s.  It needs a
+  finer grid (raise `TABLE_N_PROD` / `TABLE_N_Q`, e.g. 40/41) before it competes.
+  The pure-table mode (`TABLE_POLISH_STEPS = 0`) is the fastest of all but its
+  accuracy is set by the grid and is not yet at centimetre level.
+
+### Three-way comparison: table lookup, exact tracer, forward inversion
+
+Measured per milestone on the same host.  Sources are named in the last column
+because the three rows were **not** measured on one common photon sample.
+
+| method | speed per photon | position | direction (sight zenith) | path length / time | source |
+|---|---|---|---|---|---|
+| **old table** (M4, original frozen arrays) | 170.1 µs median, 183.2 µs p95 — cached zenith; 207.3 µs median, 224.6 µs p95 — new zenith | worst 5.3 cm at the hardest cells (×5.4 the gate); ≤ 1.0 mm worst accepted over the 990-cell set | passes both branches; worst independent 2.5e-4 µrad (grazing) | raw Δt worst 0.178 ns, which is the `n·Δρ∥/c` crosstalk of the 5.3 cm (5.3 cm / c = 0.18 ns); τ within 0.99–1.01 | M4a, M4b-2s, M4c |
+| **old table, split candidate** | 370.8 µs median, 386.4 µs p95 — cached; **276.8 ms median, 1.188 s p95 — cold / new zenith** | 19.3 mm worst (grazing 91° / 119.9 km), 26.7 mm (direct 86.2° / 119.9 km) against the MP control | passes both branches | Δt 5.3e-3 ns worst (2q); τ passes | M4b-2s, M4c |
+| **exact tracer** (`ExactTracer`) | 6.32–6.37 ms | reference (0 by definition) | reference | reference | M2, M5 record |
+| **forward inversion** (M5, `brent` cap 30) | **318 µs** (222 µs at cap 8, `|δs|` max 0.84 m; 452 µs at 400 photons) | emission point is an **input** (exact); diagnostic `s·δθ` = 1.0e-5 / 0.022 / 2.60 m (50/95/max) | 0.00058 / 0.073 / 2.29 µrad | 8.4e-6 / 4.5e-4 / **8.7e-3 m** geometric; 2.7e-5 / 3.5e-3 / 0.041 m optical | M5 |
+| straight chord (scale reference) | 0.066 µs | — | 114 / 1997 / 5882 µrad | — | M5 |
+
+**What is comparable, and what is not.**
+
+* **Position.**  The table *reconstructs* the emission position from (θ, h_obs), so its
+  position column is a real reconstruction error.  The inversion *takes* the emission
+  position as its input, so its column is the direction error times the path
+  (`s·δθ`) — a diagnostic, not a reconstruction.  Asked for a position, the inversion
+  returns its input exactly.
+* **Speed.**  The table's *cached* lookup is ≈1.9× faster per photon than the inversion
+  (170 µs vs 318 µs), but it needs a **cold** integration whenever a new zenith
+  appears — 276.8 ms median for the split candidate, ≈870× one inversion — and M4b/M4c
+  record that its accuracy is grid-limited rather than tolerance-limited.  The
+  inversion has no cold case: every photon costs the same 318 µs, and its accuracy is
+  set by `SOLVE_XTOL_DEG`.
+* **Direction.**  The table stores a per-path direction and interpolates it, hence its
+  2.5e-4 µrad residual; the inversion computes it per photon and its 2.29 µrad tail is
+  the model-versus-tracer difference near the horizon, not solver resolution (cap 22
+  gives the same tail).
+* **Path length / time.**  Only the inversion and the tracer are directly comparable
+  (8.7 mm vs 0).  The table stores optical path and raw time, and its worst raw Δt is
+  itself the crosstalk of its position error, not an independent timing error.
+* **Samples differ.**  The table rows are on the M4 control grid (990 cells, production
+  model); the inversion row is on the M5 20 000-photon record (primary model).  A
+  head-to-head on identical photons has not been run — that is the first task of M5b if
+  the reviewer wants the comparison to be like-for-like.
+
+The decision model built on these numbers — cost per photon versus direction reuse, and
+the M5b/M5c acceptance criteria — is in `Plan.md` §M5, *Decision block: inversion versus
+the table*.
+
+### What the table never had to face
+
+| M4 wall | status in M5 |
+|---|---|
+| node-count convergence ladder (M4b-2) | absent — no node grid |
+| between-height interpolation order (M4b-2l … 2n) | absent — no interpolation |
+| sea-level gap / critical angle (M4b-2c/2d) | absent — the ground enters only as the perigee bound |
+| 91.62° horizon singularity (M3) | absorbed by the branch split, not tabulated |
+| grazing convergence floor and per-cell order (M4c) | replaced by an explicit bracket tolerance in `x` |
+| table-versus-table control (M4a–M4e) | replaced by photon-by-photon comparison to `ExactTracer` |
+| recorded-hit replay blocked by missing coordinates (M4f) | unchanged — still blocked, but no longer on the critical path |
+
+### What is NOT done
+
+* no compiled implementation (numba `njit` + `prange`, or C++): the 5–10× single-thread
+  and 30–100× threaded figures are projections from the measured per-sweep overhead,
+  not benchmarks;
+* `τ` and `L_opt` are not validated with extinction on (`USE_EXTINCTION = False` here);
+* the `table` predictor is not yet tuned to centimetre level;
+* no shower-level integration test;
+* the reviewer question "does the production C++ need the sight zenith θ at all, or
+  only `s`, `L_opt` and the arrival time?" is open — only θ is expensive;
+* no new pass/fail threshold is introduced beyond the gate wording above, which is
+  proposed for reviewer approval.
+
+## M5b — the like-for-like head-to-head (table, tracer, inversion on identical photons)
+
+Four reviewer decisions were taken on 2026-12-17 before this run (`Plan.md` §M5, *Reviewer
+decisions*): θ is not required on the production path (the photon's direction is an input, so
+`sin θ = p/u(h_obs)` is arithmetic); `L_opt ≤ 3 cm` at every photon with geometric `s` to cm up
+to 200 km and the position gate dropped; τ to 1 % with the extinction-on record deferred to
+M5f; and no compiled port until M5b shows the inversion is at least as accurate as the table.
+
+### Provenance
+
+* `random_photons_exact.npz` — **100 000** photons, seed 20261217, `sampling_mode="log"`,
+  model `primary [spline denom=3.0, analytic dN/dh, 50 file nodes]`, `h_ground = 1.5 km`,
+  `USE_EXTINCTION = False`, one worker, 798 s (written 2026-12-17 15:27).
+* `forward_lookup_check.npz` — regenerated 15:33 on the same record with `solver="brent"`,
+  24 nodes, cap 30: **303 µs/photon, |δθ| max 2.33 µrad, |δs| max 8.05 mm, 0 refusals**.  This
+  is the configuration the M5 sections quote (the earlier on-disk file held the secant/cap-8
+  run, which is why its 221 µs / 0.84 m numbers did not match the documents).
+* One host, one model, one photon sample.  The M4 990-cell control grid (production model) is
+  used nowhere in M5b.  Nothing under `corsika/` was touched.
+
+### Domain audit: the record is not the shape a table takes
+
+| property | value |
+|---|---|
+| photons | 100 000 |
+| distinct `h_obs` | **100 000** (uniform 3.0000–3.1000 km) |
+| distinct `h_p` | 100 000 |
+| distinct θ | 99 913 |
+| emission above the detector | 83 826 |
+| emission below the detector | 16 174 |
+| `h_p` ∈ [1.5, 3.5) km (below M4's lowest stored height) | 19 268 |
+| `h_p` > 119.9 km | 23 |
+| ended on the ground | 1 443 |
+
+The table's observer altitude is a **build** input (`BackwardTable.r_obs`), not a query axis:
+one table serves one `h_obs`.  Answering this record's own (θ, h_obs) pairs therefore needs
+**one cold build per photon** — measured in stage B.  That is a property of the M5 record
+(which deliberately samples `h_obs` across a band), not of production, where one build serves
+the run and is cached on disk (29.5 s / 214 MB, `corsika/applications/README_CHERENKOV.md`
+§13.2).
+
+### Stage A — the two inversion shapes on all 100 000 photons
+
+| method | µs/photon | refusals | `\|δs\|` 50/95/max [m] | `\|δL_opt\|` 50/95/max [m] |
+|---|---|---|---|---|
+| inverse (position → θ, `brent` cap 30) | 398.3 | 0 | 8.5e-6 / 4.7e-4 / **8.05e-3** | 2.7e-5 / 3.3e-3 / **0.0406** |
+| leg, 24 nodes (**the M5 setting**) | **18.0** | 0 | 2.5e-5 / 0.123 / **16.8** | 3.2e-5 / 0.12 / **16.8** |
+| leg, 64 nodes | 51.4 | 0 | 2.0e-5 / 1.0e-3 / 0.13 | 2.0e-5 / 1.0e-3 / 0.129 |
+| leg, 128 nodes | 101.3 | 0 | 1.9e-5 / 1.2e-4 / 0.0459 | 1.9e-5 / 1.2e-4 / 0.0458 |
+| leg, 8 equal panels × 24 nodes | 130.2 | 0 | 1.9e-5 / 8.4e-5 / 0.0631 | 1.9e-5 / 8.2e-5 / 0.0629 |
+
+Angles (inverse, vs the tracer): `|δθ|` 0.0006 / 0.070 / 2.33 µrad, `|δθ_emit|` 0.0006 / 0.046 /
+0.259 µrad — the M5 numbers reproduced on the larger record.  `theta_from_invariant` (the one
+line that replaces the root find) reproduces the tracer's launch zenith to 2.5e-10 µrad at the
+median once the turned/below branches are resolved as `180 − θ`.
+
+**The finding that reframes M5.**  The M5 validation's "`|δs|` ≤ 8.7 mm" is a property of the
+*inverse*: solving θ from `x_p` matches φ, and matching φ absorbs the quadrature's error into
+θ.  Given the same θ — the production shape, which is what the C++ asks — the M5 default of
+24 nodes is **16.8 m** off at the worst photon (2 000× worse than the inverse's number), and it
+converges only slowly: 64 nodes 0.13 m, 128 nodes 0.046 m, 8×24 panels 0.063 m.  The
+reviewer's `L_opt ≤ 3 cm` gate is **not met by any measured configuration**; the best is 4.6 cm
+at 128 nodes over the full record.
+
+Mechanism (measured, not inferred): the regularised integrand's scale is
+`a = √(margin/u′)`, and near the horizon `margin = 2u sin²((θ−90)/2)` can be ~1e-4 m, so `a` is
+centimetres while the leg spans 1e4–1e6 m — the Gauss nodes never resolve the region `t ≲ a`.
+At the worst photon (index 3390, θ = 89.785168°, `h_p` = 63.98 km) the error is a *common
+relative* error of **1.376e-5 in both φ and s**, it is unchanged by the sweep cap (so it is not
+a solver issue), and a fresh `ExactTracer` trace reproduces the record bit-for-bit (0.000000 m
+in `x_p`, `s` and `L_opt`), which is what makes the quadrature the culprit.  Splitting the leg
+at the model's spline knots was tried and is **worse** (1 550 m at 4 nodes/panel, 120 m at 16),
+so knot alignment is not the cause; the equal-panel and high-node families both converge,
+slowly, from ~1e-5 relative.
+
+
+### Stage B — the table at each photon's own (θ, h_obs, h_p)
+
+Configuration: `BackwardTable(model=primary, extinction=<abscissa table>, n_p=500,
+heights=[h_p])`, built **per photon** at that photon's own observer altitude, so the
+comparison is exact in all three inputs and the build is excluded from the per-photon cost
+(the gate wording).  The extinction table is loaded **only** because the table's `_slab_v`
+uses its slab boundaries as *panel splits*: without it the table integrates each leg as a
+single 8-point Gauss panel and is 1.56 m off at *any* `n_p` (measured on photon 2736).  Φ, L
+and L_opt do not involve α, so this changes nothing physical; M4 built its tables with the
+extinction table loaded for the same reason.
+
+| quantity | 50th | 95th | max |
+|---|---|---|---|
+| cold build per table [s] | 9.75 | 27.09 | 30.35 |
+| warm lookup [µs] | 186.2 / 196.5 (two runs) | 306.4 | — |
+| position `\|ΔE\|` [m] | 1.54e-4 | 0.121 | **4.34** |
+| central `\|Δφ\|·r_p` [m] | 1.53e-4 | 0.121 | 4.34 |
+| geometric `\|δs\|` [m] | 3.1e-5 | 3.4e-3 | **0.026** |
+| optical `\|δL_opt\|` [m] | 3.1e-5 | 3.4e-3 | **0.026** |
+| direction [µrad] | 0 | 0.0211 | 0.674 |
+| answered / refused | **210 / 0** | | |
+
+Reading, on identical photons — **and the correction of an earlier draft of this section**: the
+table's 26 mm was a maximum over these 210 photons, while the leg's 16.8 m / 46 mm are maxima
+over all 100 000, so the two were not comparable (the repo's own rule: do not close a gate by
+mixing samples).  On the **same 210 photons**:
+
+| method | `\|δs\|` 50/95/max [m] | `\|δL_opt\|` max [m] | position [m] | direction [µrad] |
+|---|---|---|---|---|
+| table, `n_p=500`, per-photon build | 3.1e-5 / 3.4e-3 / **0.026** | 0.026 | **4.34** (reconstructed) | 0.674 |
+| leg, 24 nodes (the M5 default) | 2.8e-5 / 0.188 / 3.95 | 3.94 | exact (input) | θ_emit 0.002 |
+| leg, 64 nodes | 2.2e-5 / 1.3e-3 / 0.032 | 0.032 | exact | " |
+| leg, **128 nodes** | 1.8e-5 / 1.8e-4 / **0.0013** | 0.0013 | exact | " |
+| leg, 256 nodes | 1.8e-5 / 4.4e-5 / **0.00017** | 0.00017 | exact | " |
+
+So the table wins only against the **unconverged** 24-node leg.  At 128 nodes the production leg
+is **20× more accurate on path length** (1.3 mm vs 26 mm), ~300× on direction, and exact on
+position where the table reconstructs it and is 4.34 m off.  The table's length accuracy is bought
+with ~50 panels × 8 nodes ≈ **400 000 integrand evaluations per photon** (9.75 s), against 128
+evaluations for the leg; its advantage is *amortisation*, which this record — 100 000 distinct
+directions and observer altitudes — does not provide.
+
+Three further readings:
+
+* the table's **direction is analytic from p** (`sin ψ = p/q(r)`), so its residual is 0 at the
+  median and 0.674 µrad at worst — but it *inherits* the table's Φ error, because the local frame
+  at E is rebuilt from the reconstructed position, so it is not an independent accuracy test;
+* the table's **angle is weaker than its length for near-vertical rays**: the worst position error
+  (4.34 m at θ = 1.14°, h_p = 61.8 km) has `|δs| = 1.1e-5 m`, i.e. a Φ error of 6.8e-7 rad.  The
+  record is not at fault — a 64-node quadrature reproduces that photon's `x_p` to 3.5e-7 m — so
+  the table's Φ interpolation is;
+* the cost of that configuration is one **9.75 s cold build per photon** (95th 27 s) plus ~190 µs
+  per lookup, against the inversion's 18–111 µs with no build at all.  For this record the table
+  needs 100 000 builds; in production one build serves the run and is cached on disk
+  (29.5 s / 214 MB).
+
+*(The direction column was inflated by 206 265× in the first run of this script — degrees
+multiplied by 3600·10⁶ instead of π/180·10⁶.  The values above are the corrected ones; the
+`|Δφ|·r_p` and `|ΔE|` columns never depended on the conversion.)*
+
+
+
+### Stage C — the table's own node convergence on the record's photons
+
+Three photons spanning the emission altitudes, each with its own per-photon build
+(`heights=[h_p]`), errors against the tracer:
+
+| photon | n_p | build [s] | lookup [µs] | `\|ΔE\|` [m] | `\|δs\|` [m] | `\|δL_opt\|` [m] |
+|---|---|---|---|---|---|---|
+| idx 57384, h_p 3.50 km | 100 | 0.31 | 264.9 | 0.2748 | 0.2748 | 0.2748 |
+| | 200 | 1.19 | 393.1 | 0.0603 | 0.0603 | 0.0603 |
+| | **500** | 2.24 | 287.8 | 9.13e-5 | 9.13e-5 | 9.14e-5 |
+| | 1000 | 3.89 | 270.8 | 7.96e-5 | 7.96e-5 | 7.96e-5 |
+| idx 42133, h_p 18.90 km | 100 | 2.70 | 293.7 | 2.46e-4 | 2.56e-4 | 2.56e-4 |
+| | 200 | 4.54 | 323.7 | 1.52e-3 | 1.56e-3 | 1.56e-3 |
+| | **500** | 10.38 | 274.9 | 4.65e-5 | 4.65e-5 | 4.65e-5 |
+| | 1000 | 19.52 | 302.5 | 4.86e-5 | 4.89e-5 | 4.89e-5 |
+| idx 19078, h_p 119.90 km | 100 | 6.19 | 254.7 | 0.1637 | 0.1661 | 0.1661 |
+| | 200 | 11.30 | 244.2 | 0.01047 | 0.01061 | 0.01061 |
+| | **500** | 26.57 | 266.5 | 3.22e-5 | 3.74e-5 | 3.68e-5 |
+| | 1000 | 52.85 | 291.3 | 1.71e-5 | −1.24e-5 | −1.30e-5 |
+
+Reading:
+
+* at `n_p = 500` the table is at **0.03–0.09 mm** and doubling to 1000 does not improve it
+  (0.0913 → 0.0796 mm; 0.0465 → 0.0486 mm; 0.0374 → −0.0124 mm).  **No order is observable**,
+  which is M4c's floor-limited verdict reproduced on the record's own photons with the primary
+  model.  The floor here (~5e-5 m) is the table's own quadrature/interpolation floor;
+* the build cost scales with `n_p` **and with the leg length**: 0.31 s (3.5 km, 100 nodes) to
+  52.85 s (119.9 km, 1000 nodes);
+* the lookup cost is flat at **244–393 µs** — interpolation, independent of `n_p`.
+
+### Stage D — the production-shape table (10 stored heights, between-height lookup)
+
+| photon | build [s] | lookup [µs] | `\|ΔE\|` [m] | `\|δs\|` [m] | `\|δL_opt\|` [m] |
+|---|---|---|---|---|---|
+| idx 201, h_p 19.90 km | 121.00 | 2161.6 | 2.56e-5 | 2.91e-5 | 2.91e-5 |
+| idx 54237, h_p 5.99 km | 121.30 | 2147.9 | 2.94e-5 | −2.91e-5 | −2.91e-5 |
+| idx 99637, h_p 55.48 km | 122.55 | 2126.0 | 1.98e-3 | 1.98e-3 | 1.98e-3 |
+
+With M4's ten stored heights (3.5 km … 119.9 km) a photon at an arbitrary `h_p` goes through
+`_lookup_between_heights`: ten sub-lookups plus one `integrate`, which is why the warm lookup
+costs **2.13–2.16 ms** — 11× the stored-height case and ~117× the production leg at 24 nodes.
+Accuracy stays inside the gates (2 mm worst).
+
+### Stage G — the table on the leg's hardest photons (the tail stage B missed)
+
+Stage B's stratified sample did not contain the photons that dominate the 128-node leg's error,
+so the tail had never been compared like-for-like.  Stage G takes the ten largest `|δL_opt|` of
+the 128-node leg plus the five worst `|δs|` with `s ≤ 200 km`, builds one table per photon (same
+configuration as stage B) and prints the table's error beside the leg's at 24 / 64 / 128 / 256
+nodes on the same photons:
+
+| idx | h_p [km] | θ [deg] | s [km] | table `\|δs\|` [m] | leg `\|δs\|`: 24 / 64 / 128 / 256 [m] |
+|---|---|---|---|---|---|
+| 6324 | 21.25 | 85.32 | 191.1 | 1.73e-4 | 9.7e-3 / 2.8e-4 / 1.3e-4 / 4.6e-5 |
+| 11993 | 106.25 | 89.76 | 1160.1 | 1.73e-5 | 14.3 / 8.0e-3 / 2.7e-2 / 1.5e-3 |
+| 13698 | 27.89 | 83.64 | 198.6 | 1.74e-3 | 5.1e-2 / 4.6e-4 / 1.2e-4 / 3.4e-5 |
+| 14253 | 3.00 | 90.00 | 1.1 | 2.19e-3 | 7.6e-5 / 4.5e-4 / 1.6e-3 / 1.4e-3 |
+| 27326 | 21.49 | 85.26 | 191.4 | 3.87e-3 | 8.5e-3 / 5.7e-4 / 1.5e-4 / 5.3e-5 |
+| 29414 | 103.94 | 89.87 | 1160.6 | 4.4e-6 | 1.52 / 4.5e-2 / 3.1e-2 / 1.6e-3 |
+| 35513 | 114.57 | 89.60 | 1187.6 | 5.7e-6 | 4.05 / 3.0e-2 / 2.8e-2 / 7.3e-4 |
+| 42686 | 117.89 | 89.66 | 1212.5 | 6.1e-7 | 3.03 / 6.8e-2 / 3.1e-2 / 4.8e-4 |
+| 56852 | 117.23 | 89.66 | 1208.6 | 2.0e-5 | 3.36 / 5.6e-2 / 3.0e-2 / 9.4e-5 |
+| 63501 | 29.96 | 82.97 | 197.2 | 2.9e-3 | 5.0e-2 / 4.2e-4 / 1.3e-4 / 6.7e-5 |
+| 67615 | 105.08 | 89.91 | 1172.2 | 2.4e-5 | 0.36 / 2.0e-2 / 3.3e-2 / 4.3e-4 |
+| 69104 | 108.51 | 89.81 | 1179.9 | 1.1e-4 | 14.1 / 2.9e-2 / 3.3e-2 / 9.8e-4 |
+| 71924 | 110.43 | 89.99 | 1212.8 | 1.8e-4 | 1.43 / 1.9e-3 / 4.6e-2 / 3.1e-4 |
+| 77049 | 107.77 | 89.87 | 1183.4 | 1.3e-4 | 8.27 / 7.8e-2 / 3.1e-2 / 7.1e-4 |
+| 80864 | 109.66 | 89.74 | 1177.9 | 1.2e-4 | 14.2 / 0.13 / 2.9e-2 / 9.3e-4 |
+
+On this tail **the table wins**: max 3.9 mm against the 128-node leg's 46 mm (12×) and the
+24-node leg's 14.3 m (3 700×).  Only the 256-node leg beats the table there (max 1.6 mm), at
+201 µs/photon.
+
+### The complete, sample-corrected comparison
+
+All rows on identical photons, same model; the first two rows are the two samples that were
+measured (they are disjoint in the tail):
+
+| sample | leg 24 | leg 64 | leg 128 | leg 256 | table, `n_p=500` |
+|---|---|---|---|---|---|
+| bulk — 210 stratified photons, max `\|δL_opt\|` [m] | 3.94 | 0.032 | **0.0013** | 0.00017 | 0.026 |
+| tail — 15 hardest photons, max `\|δL_opt\|` [m] | 14.3 | 0.13 | 0.046 | **0.0016** | 0.0039 |
+| cost [µs/photon, numpy] | 18–20 | 40–56 | 100–111 | 201 | 190–252, plus a 10–18 s build |
+| winner, bulk / tail | table / table | leg / table | leg / table | leg / **leg** | — |
+
+Reading: the table beats the leg at 24 / 64 / 128 nodes on the tail and at 24 nodes in the bulk;
+the leg beats the table in the bulk from 64 nodes on, and on the tail only at 256 nodes.  **At
+256 nodes (201 µs, no build) the leg is better than the table on every photon measured** — bulk
+max 0.17 mm vs 26 mm, tail max 1.6 mm vs 3.9 mm.  The reviewer's `L_opt ≤ 3 cm` is met by the
+leg only at 256 nodes, and by the table at its best configuration (its floor is ~5e-5 m).
+
+*(The 256-node numbers here are new; the stage-A table above stops at 128.  The node counts were
+chosen before this stage and are not a search for a passing setting: 256 is simply the next
+doubling after 128, and it is the first one that clears the tail.)*
+
+
+### The map figure — `plot/m5b_inversion_vs_table.png`
+
+`scripts/m5b_table_map.py` (Slurm: `slurm/m5b_table_map.sbatch`, `M5B_MAP_ALL=1`) runs the **whole
+record**: **98 499 photons**, every photon in the plotted plane (`h_p` 1.6-119.9 km,
+`x_p` 1-2000 km, sight zenith 0.50-144.88 deg) — 83 803 above the detector and 14 696 below it.
+Each photon gets a **dedicated table built at its own `(theta, h_obs, h_p)`** (`n_p = 500`; build
+excluded from the per-photon cost), and the forward inversion runs on the same photons (leg at
+24 / 64 / 128 / 256 nodes, plus the inverse).  **0 of 98 499 were refused.**
+
+Both branches are covered: `h_p >= h_obs` uses `BackwardTable` (values from the numba kernel),
+`h_p < h_obs` uses **`DownwardTable`** with `quadrature_mode="legacy"` (the fast regularised
+panels, not `scipy.integrate.quad`), with `theta_max_deg` above the record's largest sight zenith.
+
+`scripts/m5b_plot_map.py` draws the figure **with the notebook's own code**: it finds the error-map
+cell, executes its definitions and calls `make_comparison_row`.  The 30 x 25 log bins, the
+sigma = 0.9 normalised Gaussian smoothing, the log-space upsampling with a 60-level `contourf`,
+the grey / black / hatched coverage bins with their legend, the **labelled straight-chord
+sight-zenith guide lines**, the ground and top arcs, the detector marker, the decade-ticked shared
+colour bar with its tolerance bar and the magenta tolerance contour are the notebook's, not a
+re-implementation.  Only the wording is patched ("Forward lookup" -> "Forward inversion (leg)",
+"Straight chord" -> "Curved-ray table", "Which is better?" -> "Which wins?", and the ratio colour
+bar's label).
+
+Five 3-panel rows, tolerances in brackets: geometric path `|ds|` (1 cm), optical path `|dL_opt|`
+at leg 128 and at leg 256 (3 cm = 0.1 ns), **direction** (1 urad) and **position** (1 cm).
+
+| row | inversion 50/95/max | curve table 50/95/max | inversion better on |
+|---|---|---|---|
+| geometric path `\|ds\|` [m] | 1.9e-5 / 1.2e-4 / 0.046 | 3.8e-5 / 5.4e-3 / 0.736 | 70 414/98 499 = 71.5 % |
+| optical `\|dL_opt\|`, leg 128 [m] | 1.9e-5 / 1.2e-4 / 0.046 | 3.8e-5 / 5.4e-3 / 0.736 | 70 278/98 499 = 71.3 % |
+| optical `\|dL_opt\|`, leg 256 [m] | 1.8e-5 / 4.5e-5 / **1.7e-3** | " | 72 540/98 499 = 73.6 % |
+| direction [urad] | 5.5e-6 / 7.9e-5 / 2.2e-3 | 0 / 0.82 / **43.3** | 18 518/18 518 = 100 % of the photons where the table is non-zero |
+| position [m] | 2.3e-7 / 5.8e-6 / 5.4e-5 | 2.1e-4 / 0.075 / **281** | 98 108/98 498 = 99.6 % |
+
+Costs on this run: table build **0.037 s median** (p95 0.138; 0.050 s above the detector, 0.004 s
+below), lookup 217 us; leg 18.8 / 53.4 / 103.2 / 204.9 us at 24 / 64 / 128 / 256 nodes.  The whole
+98 499-photon run took **444.5 s**, of which 364.7 s was the per-photon table builds — with the
+numba kernel.  The same work in pure Python would be ~10^5 x longer: the Python build is 10-25 s
+per table against the kernel's 0.037 s, i.e. 1366x (measured in-process: 11.70 s -> 0.009 s at
+`n_p=500, n_h=2`).
+
+Reading: the two path-length rows reproduce the trade already measured — the inversion wins the
+bulk, the table wins the far tail, and at 256 nodes the inversion's worst case (1.7 mm) beats the
+table's (736 mm) by 430x.  The two new rows are lopsided, and that is the point: the table's
+**direction** is analytic from `p`, so it is bit-exactly zero on 80 000 of the 98 499 photons — but
+where its Phi interpolation error shows, the residual reaches 43 urad, and its **position**
+reconstruction reaches 281 m (0.075 m at the 95th), both at near-vertical rays.  The inversion's
+direction is 2.2e-3 urad worst and its position-equivalent 5.4e-5 m.
+
+On the **below-detector branch alone** (14 696 photons) both methods are sub-millimetre and the
+inversion is ahead: the table's `|dE|` is 5.5e-5 / 3.5e-4 / 5.3e-4 m against the inversion's
+`|ds|` 1.7e-5 / 3.6e-5 / 5.0e-5 m.
+
+Three plotting conventions are recorded because the notebook's helpers needed them on this data.
+**The vertical axis is the Cartesian height** `z = r_p cos(phi) - R_E`, not the radial altitude
+`h_p`: that is the plane the notebook's own straight-chord guide lines are drawn in
+(`h_obs + s cos(theta)`), and plotting the photons at `h_p` instead left the cloud and the lines
+inconsistent by up to **116 km** at `x` = 1221 km (the grazing tail).  A handful of the most
+grazing photons have a Cartesian height below the 1 km floor of the plot and are not binned.
+Second, errors below `tol/1000` are drawn at that floor (the inversion's direction residuals are
+~1e-8 urad against a 1 urad tolerance, and the notebook's smoothed log map then contains denormals
+that `contourf` rejects with "upper_level must be larger than lower_level").  Third, the
+**position** row's two panels are not the same quantity — the inversion takes the emission position
+as an input (`s*dtheta_emit` is a direction diagnostic) while the table reconstructs it (`|dE|` is
+a real error).  The panel titles say so.
+
+### The run-time figure — `plot/m5b_time_vs_table.png`
+
+The same machinery (`scripts/m5b_plot_map.py --time`), the same 3-panel layout, emission plane and
+guide lines, but the colour is the **per-photon run time** in microseconds (log scale; no tolerance
+contour, and the notebook's norm-extension is switched off so a placeholder tolerance cannot stretch
+the colour bar).  Two rows, both on the same 98 499 photons:
+
+| row | inversion | curve table | inversion faster on | median ratio |
+|---|---|---|---|---|
+| 1 | leg 128 nodes, **103.2 us** (flat) | build + lookup, **37 066 us** | 98 499/98 499 = 100 % | 359x |
+| 2 | leg 24 nodes, **18.8 us** (flat) | warm lookup only (stored height), **217.4 us** | 98 499/98 499 = 100 % | 11.6x |
+
+Row 1 is what the table costs under *this benchmark's protocol* — one dedicated table per photon —
+and its structure is the leg length: the build is 0.012 s at `h_p` 3.5-10 km, 0.091 s at 60-120 km
+and 0.004 s below the detector.  Row 2 is the fair per-photon comparison and the one to quote for
+production: the C++ table is **0.449 us/photon** there (with its 29.5 s build cached on disk), this
+Python bench table 217 us.
+
+The inversion's panel is **flat by construction** — the vectorized leg costs the same per photon
+whatever the geometry — which is the architectural claim (no cold case, no grid, no refusal
+classes).  A flat panel is the honest picture of that, not a defect: the two figures answer
+different questions, accuracy (previous section) and cost (this one), and on cost the inversion wins
+on every photon of this record while on accuracy the two trade places by sample.
+
+### The build cost, and the numba kernel
+
+`tbr/backward_table_numba.py` compiles the per-node quadrature (`njit` + `prange`) that
+`BackwardTable._build_values` runs in Python.  The table object — lookup, between-height
+correction, refusal rules — is unchanged; only `direct` / `grazing` come from the kernel, and
+`tests/test_m5b_numba_build.py` pins the two builds together (max relative difference 4.2e-16 on
+`direct`, 5.0e-16 on `grazing`: summation order only).
+
+| table | python build | numba build, steady state |
+|---|---|---|
+| `n_p=100`, `n_h=2` | 2.26 s | — |
+| `n_p=500`, `n_h=2` | 11.70 s | **0.009 s (1361x)** |
+
+Both branches are compiled: `build_values_numba` fills `direct` / `grazing` of a `BackwardTable`,
+`build_values_numba_downward` fills `values` of a `DownwardTable` in `quadrature_mode="legacy"`
+(the adaptive `scipy.integrate.quad` path stays Python-side and the function refuses it).
+`tests/test_m5b_numba_build.py` (7 tests) pins both against the Python builds: max relative
+difference 5.5e-16 on `direct`, 5.2e-16 on `grazing`, and 1e-9-level agreement on the downward
+`values` and its lookups.
+
+The first call in a fresh process pays ~0.8-1.6 s of JIT / cache load; with `cache=True` that is
+once per process.  Three further things matter when a dedicated table is built per photon, all
+measured: `NUMBA_NUM_THREADS=1` in the workers (the kernel uses `prange`, so 16 workers x 16 threads
+on 16 cores is *slower* than 16 x 1 — 19 ms vs 28 ms per job), a pool `chunksize` above 1, and
+`which` in `_quadrature` so each table piece computes only the leg it stores (the build median fell
+47 -> 33 ms, p95 137 -> 91 ms).
+
+Measured effect: the full-record map run — **98 499 dedicated builds, both branches — took 444.5 s**,
+364.7 s of it table builds, against 28.6 min for a 974-photon upper-branch-only run before the
+kernel; and the per-photon table build in the M5b head-to-head falls from 10-25 s to **0.037 s
+median**.  That is what turns the M5b' gate in `Plan.md` (the whole 10^5-photon record, one build
+per photon) from a multi-day job into a seven-minute one.
+
+### Cost table — every yardstick named
+
+
+| route | per photon | source |
+|---|---|---|
+| C++ `traceCurvedGround` (table + integration) | **0.449 µs** | corsika README §13.2 |
+| C++ `CurvedRayTable` bare lookup | 0.32 µs | " |
+| C++ telescope-plane table lookup | 2.5 µs | " |
+| C++ legacy exact curved trace (mu = 0.5) | 16.74 µs | " |
+| C++ table build (once per configuration, cached on disk) | 29.5 s / 214 MB | " |
+| inversion, **inverse** (position → θ, numpy, brent cap 30) | 411.6 µs | M5b stage A |
+| inversion, **production leg**, 24 nodes | **18.3 µs** | M5b stage A |
+| inversion, leg, 64 / 128 nodes / 8×24 panels | 52.7 / 110.9 / 132.5 µs | M5b stage A |
+| inversion, leg, **256 nodes** | **201 µs** | M5b stage G / map |
+| table, per-photon build (cold) | **10.0–12.4 s** (95th 27–29, max 30–69) | M5b stage B / map |
+| table, warm lookup at a stored height | 196–252 µs | M5b stage B / map |
+| table, production shape (10 heights, between-height) | build 121–216 s, lookup **2.15–3.26 ms** | M5b stage D |
+| `ExactTracer` (python) | 6373 µs | Result.md M5 |
+
+### What M5b settles, and what it does not
+
+Settled:
+
+1. **θ is not needed on the production path** (decision 1).  `forward_state_leg` takes the same
+   input as the table's `lookup` and returns the same physical outputs with **one leg and no
+   root find**, at 18 µs/photon (numpy) — 22× cheaper than the inverse's 412 µs and 11× cheaper
+   than the table's between-height lookup.  `theta_from_invariant` reproduces the tracer's
+   launch zenith to 2.5e-10 µrad (median).
+2. **The M5 24-node quadrature is not converged, and the M5 "8.7 mm" was an artifact of the
+   inverse's freedom to move θ.**  The production shape needs ≥128 nodes (46 mm) and the
+   reviewer's `L_opt ≤ 3 cm` is **not met by the leg at any measured setting**.
+3. **The table and the leg trade places depending on the sample.**  On the bulk (the 210
+   stratified photons) the 128-node leg is 20× better on path length (1.3 mm vs 26 mm); on the
+   15 hardest tail photons the table is 12× better (3.9 mm vs 46 mm), and only the **256-node**
+   leg beats it there (1.6 mm vs 3.9 mm).  At 256 nodes (201 µs/photon, no build) the leg is
+   better than the table on every photon measured, in both samples.  The table's costs: a cold
+   build per observer altitude (10.0 s median on kp064, 18.1 s on kp108; 95th 27–47 s),
+   196–252 µs per stored-height lookup and 2.1–3.3 ms between heights (both node-dependent).
+   Its production advantage remains the compiled constant factor (0.449 µs with the build cached)
+   and amortisation across photons that share a direction.
+4. **The cost model must be rebuilt on the C++ yardstick.**  The C++ table is 0.449 µs/photon
+   with a 29.5 s / 214 MB build cached on disk, so an 18 µs numpy leg is ~40× *slower* than the
+   table it would replace; the inversion's case is memory, no build, no refusal classes, no grid
+   floor and tolerance-driven accuracy — **not speed**.
+
+Not settled (each with its owner):
+
+* τ and the group index with extinction on — **M5f** (decision 3);
+* the **downward branch** is now measured in the map figure (136 below-detector photons, sight
+  zenith to 141.8 deg): 0 refusals, table `|dE|` ≤ 0.40 mm and inversion `|ds|` ≤ 0.040 mm, at
+  ~1.8 s per dedicated build.  What is *not* exercised is the adaptive (`scipy.integrate.quad`)
+  downward mode and the downward between-height correction — both used only when a query height
+  is not one of the stored heights;
+* any compiled implementation — deferred by decision 4 until the accuracy case is made;
+* the leg's convergence fix: the diagnosis is the unresolved scale `a = √(margin/u′)`; neither
+  more nodes nor knot-aligned panels reach 3 cm cheaply, and a graded grid in `t` is the
+  candidate (**proposed, not measured**).
+
+
