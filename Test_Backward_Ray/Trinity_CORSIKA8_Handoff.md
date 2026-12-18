@@ -52,19 +52,34 @@ is now:
   (`Cherenkov.inl:2719`) takes the photon's own direction as an input, so `sin θ = p/u(h_obs)`
   is arithmetic; `cherenkov_hits.csv` stores the direction explicitly and carries no θ column.
   The position→θ root find is skipped on the production path and retained only as the M5
-  validation stress test (`forward_state`).
+  validation stress test (`forward_state`).  Consequence for the figures: the direction row is flat
+  at the floor **by construction** — `theta_emit = atan2(p, sqrt(du (2p+du)))` is algebraic and
+  bit-identical at 24 / 128 / 256 nodes while `s` moves 16.86 m over the same ladder — so the
+  direction and position panels now carry an in-panel box explaining it instead of looking like a
+  plotting bug.  The time figure is likewise plotted as `t / 0.449 us` (× the production table,
+  `--time-us` for raw microseconds), because every timing here is numpy/Python.
 * **The M5 "8.7 mm" was an artifact of the inverse.**  Given the same θ — the production shape,
-  which is what the C++ asks — the M5 default of 24 quadrature nodes is **16.8 m** off at the
-  worst photon; 128 nodes give 46 mm; the reviewer's `L_opt ≤ 3 cm` is **not met by the leg at
-  any measured setting**.  Mechanism: the integrand's scale `a = √(margin/u′)` is centimetres
-  near the horizon while the leg spans 10⁴–10⁶ m, so the Gauss nodes never resolve `t ≲ a`.
-  Splitting at the spline knots does not help (worse, in fact).
-* **Accuracy trades places with the sample.**  On the *bulk* (210 stratified photons) the 128-node
-  leg is 20× better than the table on path length (1.3 mm vs 26 mm, the table's floor being
-  ~5e-5 m); on the 15 *hardest* tail photons the table is 12× better (3.9 mm vs 46 mm), and only
-  the **256-node** leg (201 µs, no build) beats it there (1.6 mm vs 3.9 mm) — at which point the
-  leg is better than the table on every photon measured, in both samples.  The table also
-  reconstructs the position and is up to 4.34 m off where the leg takes it as an input.
+  which is what the C++ asks — the M5 default of 24 quadrature nodes is **16.79 m** off at the
+  worst photon; 128 nodes give 45.8 mm; **256 nodes give 1.65 mm and are the only setting that
+  clears `L_opt ≤ 3 cm` at every photon (0 failures of 98 499)**.  Mechanism: the integrand's
+  scale `a = √(margin/u′)` is centimetres near the horizon while the leg spans 10⁴–10⁶ m, so the
+  Gauss nodes never resolve `t ≲ a`.  Splitting at the spline knots does not help (worse, in fact).
+  **Q5 (open)**: whether `L_opt ≤ 3 cm` carries the `s ≤ 200 km` qualifier decides the 128-node
+  leg — 0 failures inside 200 km versus 6 failures beyond it (max 45.8 mm, all at
+  `s` = 1 160–1 213 km).  M5c decides.
+* **Accuracy trades places with the sample — and the whole record (98 499 photons) settles it as a
+  per-photon count, not a percentile.**  The table **fails the 3 cm gate on 495 photons** (0.50 %,
+  max **0.736 m**), every one of them at `s ≤ 37 km`: short, near-horizontal legs with the emission
+  0–0.7 km above a 3.0–3.1 km detector (θ 88.9–90.0°, 488 of 495 above 89°), where `δL_opt ≈ δs`
+  to five digits.  The 128-node leg's 6 failures are the far grazing tail (`s` 1 160–1 213 km,
+  `h_p` 104–118 km) — **a disjoint regime**, which is why no earlier sample showed both.  Stage H
+  (`scripts/m5b_stage_h.py`) shows the table's 495 are a **node budget, not a limit**: 736 mm at
+  `n_p=500` → 26.8 mm at 1000 → 2.98 mm at 2000 → **53 µm at 4000**, with controls from the same
+  corner converging on the same ladder — fixable at ~8× the build cost.  On the leg's own worst
+  photons the table is still 12× better (3.9 mm vs 46 mm at 128 nodes), and at 256 nodes the leg is
+  better than the table on every photon measured.  The table also
+  reconstructs the position and is up to 281 m off where the leg takes it as an input (the position
+  gate is dropped by Q2, so that row is a diagnostic, not a gate).
   Its costs: a **cold build per observer altitude** (10.0 s median on kp064, 18.1 s on kp108;
   95th 27–47 s — 100 000 builds for this record), 196–252 µs per stored-height lookup and
   2.1–3.3 ms between heights.  Its production advantage is the compiled constant factor
@@ -75,10 +90,14 @@ is now:
   inversion's case is memory, no build, no refusal classes, no grid floor, tolerance-driven
   accuracy — not speed.  No compiled port yet (decision 4).
 * **New artifacts**: `tbr/forward_inversion.py` (the M5 code, importable, notebook-equivalent
-  and guarded by a test), `scripts/m5b_headtohead.py`, `slurm/m5b_headtohead.sbatch`,
-  `results/M5b_headtohead.csv` (230 rows), `tests/test_m5b_*.py` (8 tests).  Suite: 134 passed,
-  4 skipped (the pre-existing C++-dump skips).  The 13.6 MB per-photon npz lives on scratch
-  (`$SCRATCH/tbr/M5b_headtohead.npz`), not in git.
+  and guarded by a test), `tbr/backward_table_numba.py` (the compiled per-node quadrature for both
+  branches, 1366× measured, machine-epsilon against the Python build), `scripts/m5b_headtohead.py`,
+  `scripts/m5b_table_map.py` + `scripts/m5b_plot_map.py` (the two figures, drawn by the notebook's
+  own error-map cell), `scripts/m5b_stage_h.py`, `slurm/m5b_{headtohead,table_map}.sbatch`,
+  `results/{M5b_headtohead.csv,M5b_stage_h.csv}`, `plot/m5b_*.png`, `tests/test_m5b_*.py`.
+  Suite: **142 passed, 5 skipped** (the pre-existing C++-dump skips).  The 13.6 MB per-photon npz
+  and the 12 MB map npz live on scratch (`$SCRATCH/tbr/M5b_{headtohead,table_vs_inversion}.npz`),
+  not in git.
 * **Note for the human**: the notebook's cell 3 currently holds the *pre-brent*
   `illinois`/`secant` polish (`solve_sight` accepts no `"brent"`), while `tbr/forward_inversion.py`
   and every M5 number in these documents are the `brent` variant (Result.md M5's solver history:
@@ -87,9 +106,13 @@ is now:
   the anti-drift test compares the *quadrature* exactly and skips the solver-dependent check
   while the variants differ.  Re-paste the brent cell if the notebook is meant to match the
   record that produced `forward_lookup_check.npz`.
-* **Next**: M5f (extinction on: τ to 1 %, the group index, the perigee sum rule), the downward
-  branch (`DownwardTable`, 16 174 photons here), and the leg's convergence fix (a graded grid in
-  `t` — proposed, not measured).
+* **Next**: Q5 (does `L_opt ≤ 3 cm` carry the `s ≤ 200 km` qualifier — it decides the 128-node
+  leg), M5f (extinction on: τ to 1 %, the group index, the perigee sum rule), the downward
+  branch's adaptive (`scipy.integrate.quad`) mode and between-height correction, and the leg's
+  convergence fix (a graded grid in `t` — proposed, not measured).  The compiled *inversion* port
+  is still deferred by decision 4, but the accuracy condition for it now reads as met at 256 nodes
+  (0 fails versus the table's 495), at 204.9 µs/photon — parity with the Python table and 456× the
+  compiled C++ one, so the port would have to close a constant factor, not a method gap.
 
 ---
 

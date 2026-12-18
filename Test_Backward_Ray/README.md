@@ -279,22 +279,43 @@ by absorbing the error into θ) and 128 nodes are needed to reach 4.6 cm.  The r
 `L_opt ≤ 3 cm` target is therefore **not yet met** by any measured configuration.
 
 No table and no interpolation are used in the inversion.  The table rows are measured on the
-same photons (`Result.md` §M5b): in the bulk the 128-node leg is 20× better than the table
-(1.3 mm vs 26 mm), on the 15 hardest tail photons the table is 12× better (3.9 mm vs 46 mm), and
-at **256 nodes (201 µs, no build) the leg is better than the table on every photon measured**.
+same photons (`Result.md` §M5b).  The whole-record verdict is now a **per-photon count**, because the
+gate is "at every photon": the 3 cm `L_opt` gate is failed by **495 of 98 499 photons for the table**
+(max 0.736 m, every one at `s ≤ 37 km` - short near-horizontal legs 0-0.7 km above the detector) and
+by 6 for the 128-node leg (max 45.8 mm, all at `s > 1 100 km`), while the **256-node leg fails none**
+(max 1.65 mm).  The two failure regimes are disjoint, so no single sample ever showed both; stage H
+(`scripts/m5b_stage_h.py`) shows the table's 495 are a node budget rather than a limit (736 mm at
+`n_p=500` → 53 µm at 4000, at 8× the build cost).
 The error maps for that comparison are `plot/m5b_inversion_vs_table.png` — **five** 3-panel rows
 (geometric path, optical path at leg 128 and 256, direction, position), drawn with the notebook
 error-map cell's own code via `scripts/m5b_plot_map.py` on the **whole record** built by
 `scripts/m5b_table_map.py` with `M5B_MAP_ALL=1`: **98 499 photons** (every photon in the plotted
 plane), 30 x 25 log cells, **both branches** — 83 803 above the detector and 14 696 below it, sight
 zenith 0.50-144.88 deg, **0 refused**.  The middle panel is the curve table, the right panel is
-which method wins.  Each photon gets a dedicated table at its own `(theta, h_obs, h_p)`, which is
+which method wins, and the panel titles carry the per-photon gate counts.  Each photon gets a
+dedicated table at its own `(theta, h_obs, h_p)`, which is
 what `tbr/backward_table_numba.py` makes affordable: it compiles the per-node quadrature for both
 branches (1366x measured, 11.70 s -> 0.009 s at `n_p=500, n_h=2`, machine-epsilon agreement with
 the Python build), and the full 98 499-build run takes 444.5 s against a projected multi-day Python
 run.  The **cost** side of the same comparison is `plot/m5b_time_vs_table.png` (colour = per-photon
-run time, two rows: the table's build+lookup and its warm lookup alone).  The compiled port of the
+run time **as a factor of the production C++ table**, `t / 0.449 us`, so 1.0 = `traceCurvedGround`;
+`--time-us` gives raw microseconds; **three** rows: the table's build+lookup, its warm lookup against
+the 24-node leg, and its warm lookup against the **256-node** leg - the only setting that passes the
+gate, where the two are at **parity**, 56.8 % of photons, 1.06x).  On that scale the numpy legs are
+42x / 230x / 456x the production table and the *Python* table 484x warm / 82 553x with its
+per-photon build - i.e. nothing measured in this bench beats production.  The same data also answers
+the **forward** question - `plot/m5b_arrival_state.png` (`--arrival`): given the photon's emission
+state, the state it arrives with at the detector is accurate to **45.9 mm** across the detector plane
+at leg 128 (1.65 mm at 256) against the table's 0.736 m, **0.153 ns** in arrival time (5.5 ps at 256)
+against 2.45 ns, and its **arrival direction is arithmetic and method-independent**
+(`sin theta_obs = p / u(h_obs)`, median 7.3e-6 urad, max 5.9e-3 urad on the whole record).  That
+figure must not be
+read as "the table is slow": row 1 charges the table a dedicated build per photon (a benchmark
+protocol - production builds once, 29.5 s / 214.3 MB, cached), and the 217 us warm lookups are the
+*Python* table against the compiled C++ **0.449 us/photon**, i.e. the table is 42x / 230x / 456x
+faster than the 24 / 128 / 256-node numpy legs.  So the inversion is clearly faster than the Python
+table only at node counts that fail the accuracy gate, and the compiled port of the
 *inversion* is still deferred: M5b must first show the inversion is at least as accurate as the
 table, whose C++ yardstick is 0.449 µs/photon plus a 29.5 s / 214 MB build
-(`corsika/applications/README_CHERENKOV.md` §13.2).  See `Plan.md` §M5
-(*Reviewer decisions*, *Decision block*) and `Result.md` §M5 / §M5b.
+(`corsika/applications/README_CHERENKOV.md` §13.2) — which, at 256 nodes (0 fails versus 495), it
+now does.  See `Plan.md` §M5 (*Reviewer decisions*, Q5, *Decision block*) and `Result.md` §M5 / §M5b.

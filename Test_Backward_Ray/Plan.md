@@ -645,11 +645,13 @@ written against *Python* timings; the production yardstick is the C++ `traceCurv
 the inversion leg is 18.3 µs (24 nodes), 52.7 µs (64), 110.9 µs (128), 201 µs (256); the table's
 warm lookup is 196–252 µs at a stored height and 2.1–3.3 ms between heights, with a
 **10.0–18.1 s median cold build per observer altitude** (95th 27–47 s) — one build per photon on
-this record.  Accuracy trades places with the sample: in the bulk the 128-node leg is 20× better
-than the table (1.3 mm vs 26 mm), on the 15 hardest tail photons the table is 12× better
-(3.9 mm vs 46 mm), and at **256 nodes the leg is better than the table on every photon measured**.
-The table's production advantage is the compiled constant factor plus amortisation across photons
-that share a direction.
+this record.  Accuracy trades places with the sample, and **the whole record settles it in the leg's favour at 256
+nodes only**: per photon on all 98 499, the 3 cm `L_opt` gate is failed by **495 photons** for the
+table (max 0.736 m, all at `s ≤ 37 km`) and by **6** for the 128-node leg (max 45.8 mm, all at
+`s > 1 100 km`) — disjoint regimes — while the **256-node leg fails none** (max 1.65 mm).  Stage H
+shows the table's 495 are a node budget rather than a limit (736 mm at `n_p=500` → 53 µm at
+`n_p=4000`, at 8× the build cost).  The table's production advantage is the compiled constant factor
+plus amortisation across photons that share a direction.
 
 
 The choice between the two routes is not "which is more accurate" but a cost model
@@ -740,7 +742,7 @@ table, cached / new zenith), 370.8 µs / 276.8 ms (split candidate), 318 µs (in
 | id | content | gate |
 |---|---|---|
 | M5a | photon record (generator) — done | reciprocity ≤ 1e-4 m, radius landing ≤ 1e-4 m, drift ≤ 1e-9 |
-| M5b | forward lookup vs `ExactTracer` on 10⁵ photons **plus the three-way head-to-head** — **run 2026-12-17**, `Result.md` §M5b | inverse (the stress test): δθ ≤ 1e-2 deg **pass** (2.33 µrad), `\|δs\|` ≤ 1 cm **pass** (8.05 mm), 0 refusals **pass**.  Production leg (decision 1): `\|δs\|` **16.8 m at 24 nodes**, 46 mm at 128 nodes — **fail** against the reviewer's `L_opt` ≤ 3 cm.  Per-photon wall time with the table's cold/warm split separate: reported |
+| M5b | forward lookup vs `ExactTracer` on 10⁵ photons **plus the three-way head-to-head** — **run 2026-12-17**, `Result.md` §M5b | inverse (the stress test): δθ ≤ 1e-2 deg **pass** (2.33 µrad), `\|δs\|` ≤ 1 cm **pass** (8.05 mm), 0 refusals **pass**.  Production leg (decision 1): `\|δs\|` **16.79 m at 24 nodes** (fail); at 128 nodes 45.8 mm worst = **6 fails of 98 499, all at `s` > 1 100 km** (pass or fail depends on Q5); at **256 nodes 1.65 mm worst, 0 fails — pass**.  On the whole record the table **fails too**: 495 photons over 3 cm, max 0.736 m, all at `s` ≤ 37 km (stage H: a node budget, not a limit).  Per-photon wall time with the table's cold/warm split separate: reported |
 | M5c | compiled implementation | **re-based by decision 4**: same accuracy on the same set, and measured against the **C++ yardstick 0.449 µs/photon** (`traceCurvedGround`), not the Python 170 µs.  Deferred until M5b's accuracy case is closed |
 | M5d | predictor independence | bracket placed within 1° for ≥99 % of photons; results inside the M5b gate with the predictor disabled.  **Not applicable to the production shape** (no root find, no bracket); it applies only to the retained inverse |
 | M5e | shower-level integration | re-defined by decision 1: the production shape is the leg, so the integration question is the impact / telescope-plane crossing, not θ |
@@ -749,7 +751,8 @@ table, cached / new zenith), 370.8 µs / 276.8 ms (split candidate), 318 µs (in
 ### Open questions for the reviewer
 
 **All four were answered on 2026-12-17; the answers and their consequences are recorded under
-*Reviewer decisions* above.**  The questions are kept verbatim for provenance:
+*Reviewer decisions* above.  A fifth, Q5, was raised later by the whole-record M5b map and is still
+open.**  The four original questions are kept verbatim for provenance:
 
 1. Does the production C++ need the sight zenith θ at all, or only `s`, `L_opt` and
    the arrival time?  Only θ is expensive.
@@ -757,6 +760,15 @@ table, cached / new zenith), 370.8 µs / 276.8 ms (split candidate), 318 µs (in
    beyond acceptable?  A 7× tolerance relaxation saves ≈6 sweeps.
 3. Is `L_opt` needed at centimetre level, or only `τ` to ≈1 %?
 4. Approve the compiled port (numba first; C++ only if it must live in the C++ side)?
+
+**Q5 (new, raised by the whole-record M5b map, 2026-12-17; not yet answered).**  Does the
+`L_opt ≤ 3 cm` gate carry the same `s ≤ 200 km` qualifier that decision 2 attached to the geometric
+`s` tolerance?  It is the only thing that decides the **128-node** leg: 0 failures inside 200 km
+(pass) versus 6 failures beyond it (fail, max 45.8 mm, all at `s` = 1 160–1 213 km).  The 256-node
+leg passes under either reading and the table fails under either reading (all 495 of its failures are
+at `s ≤ 37 km`), so the *inversion-versus-table* verdict does not depend on the answer — only the
+node budget quoted for the production shape does (128 nodes ≈ 103 µs versus 256 ≈ 205 µs in numpy).
+**M5c decides which reading is binding.**
 
 ### Revision note on the M4 sections
 
