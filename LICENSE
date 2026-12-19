@@ -1,0 +1,49 @@
+BSD 3-Clause License
+
+Copyright (c) 2026, Teikiet
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------
+
+Scope note
+==========
+
+This license covers the work in this repository that is not part of a
+third-party project: the backward-ray-table bench (`Test_Backward_Ray/`, i.e.
+`tbr/`, `scripts/`, `slurm/`, `tests/`, `plot/`, the notebooks and the
+documents), the muon-Cherenkov simulation chains, and the analysis notebooks.
+
+`corsika/` is a fork of CORSIKA 8 and is covered by its own license and
+citation requirements:
+
+  * `corsika/LICENSE`  - Copyright 2024 CORSIKA Project, corsika8@kit.edu
+  * `corsika/citation.cff`
+
+If you use the CORSIKA 8 code, cite CORSIKA 8 per `corsika/citation.cff`.  The
+physics results and the bench in this repository additionally reference the
+CORSIKA 7 / CORSIKA 8 comparison work under `analysis/` and `documentations/`.

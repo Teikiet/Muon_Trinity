@@ -2799,7 +2799,8 @@ the exact record it does not carry the `p_drift` / landing-radius diagnostics.
 
 **Record and coverage.**  105 000 photons, **103 499** inside the plotted plane (`h_p` 1.6-119.9 km,
 `x_p` 1-2000 km): 88 803 above the detector and 14 696 below it, sight zenith 0.50-144.88 deg,
-**0 refusals**.  Each photon gets a dedicated table at its own `(theta, h_obs, h_p)` (`n_p = 500`,
+**0 refusals**.  Its table data was rebuilt for this record: **103 499 dedicated builds in 542.9 s** wall on 8
+workers (`$SCRATCH/log/map_kp257.log`), each build timed and excluded from the per-photon cost.  Each photon gets a dedicated table at its own `(theta, h_obs, h_p)` (`n_p = 500`,
 `heights = [h_p]`, build timed and excluded from the per-photon cost), which is what
 `tbr/backward_table_numba.py` makes affordable (1366x measured).
 
@@ -2824,7 +2825,41 @@ the leg (225.5 us batched, 1127 us per call) wins on a per-photon-build protocol
 reuse.  Against the **compiled** C++ table (0.449 us/photon with its build cached) every Python number
 here is 345-55 000x away, which is the number that matters for production.
 
-### Per-photon gate accounting — the gate is "at every photon"
+### Per-photon gate accounting — the canonical record (task #1, 2026-12-19)
+
+`scripts/m5b_gate.py` recomputes the accounting on the map npz the figures are drawn from
+(`M5b_table_vs_inversion_numawr.npz`, built from `random_photons_numba_with_returns.npz`:
+**103 499** photons in the plane, **5 000** of them returning, **89 265** at `s ≤ 200 km`,
+88 803 above / 14 696 below the detector).  Source: `$SCRATCH/log/gate_kp363.log`,
+`results/M5b_gate.csv`, `results/M5b_gate_worst.csv`.
+
+| config | `\|δL_opt\|` > 3 cm | of those, `s ≤ 200 km` | max `\|δL_opt\|` | `\|δs\|` > 1 cm | of those, `s ≤ 200 km` | max `\|δs\|` |
+|---|---|---|---|---|---|---|
+| curve table | **495** (0.478 %) | **495** | 0.736 m | 2 434 (2.35 %) | 2 434 | 0.7358 m |
+| leg 24 | 8 969 (8.67 %) | 389 | 19.66 m | 12 008 (11.6 %) | 1 814 | 19.71 m |
+| leg 128 | 86 (0.083 %) | **0** | 0.0559 m | 274 (0.265 %) | **0** | 0.0560 m |
+| **leg 256** | **0** | 0 | **0.01539 m** | **2** (0.002 %) | 1 | 0.01538 m |
+
+**The table's counts are identical to the 98 499-photon record (495 / 2 434), because its failures
+are a property of the base sample** — the 5 000 returning rays add none.  The leg's counts grow,
+because the returning rays are new hard cases for it.
+
+**Where each failure lives** (from `M5b_gate_worst.csv`):
+
+| configuration | worst photons | regime |
+|---|---|---|
+| curve table | all **base**, `h_p` 3.00-3.09 km, θ 89.9-90.0°, `s` 1.1-3.5 km | short, near-horizontal legs just above the detector |
+| leg 128 (and leg 24) | all **returning**, `h_p` 107-119 km, θ 90.4-91.1°, `s` 1 296-1 405 km | the far grazing tail |
+| leg 256 | no `L_opt` failure; max 0.01539 m | the same returning tail, now 1.9x inside the gate |
+
+So on the canonical record the 256-node leg passes `L_opt ≤ 3 cm` at every photon **with only 1.9×
+margin** (15.4 mm against 30 mm, where the 98 499-photon record gave 1.65 mm and 18×) — the margin is
+eaten by the returning rays at 107-119 km altitude arriving at 90.4-91.1° after 1 300-1 400 km.  It
+still fails `|δs| ≤ 1 cm` on 2 photons (max 15.38 mm, one inside 200 km), and the table fails 54×
+more often on `L_opt` (495 against 0) and 1 217× more often on `|δs|` (2 434 against 2).  The two
+failure regimes remain disjoint, as on the larger sample.
+
+### Per-photon gate accounting — the original 98 499-photon record
 
 The reviewer's gate (Q2) is `L_opt ≤ 3 cm` (0.1 ns) **at every photon**, geometric `s` to 1 cm up to
 ≈200 km and unconstrained beyond, the position gate dropped.  A gate of that form has to be quoted as
@@ -2983,6 +3018,14 @@ per photon) from a multi-day job into a seven-minute one.
 | table, warm lookup at a stored height | 196–252 µs first lookup / **155 µs steady state** | M5b stage B / map, bench |
 | table, production shape (10 heights, between-height) | build 121–216 s, lookup **2.15–3.26 ms** first / **2 968 µs** steady | M5b stage D, bench |
 | `ExactTracer` (python) | 6373 µs | Result.md M5 |
+
+### Test state
+
+**150 passed, 5 skipped** (2026-12-19T12:08:26-07:00, `$SCRATCH/log/suite4_kp363.log`).  Six of the
+tests pin the figure labelling (`tests/test_m5b_plot_labels.py`), one the stage-H index round-trip
+(`tests/test_m5b_stage_h.py`), the rest the M5b protocol, module-vs-notebook, numba-build and
+photon-record checks.  `scripts/m5b_gate.py` has **no unit test** - its numbers are checkable
+through `results/M5b_gate.csv`.
 
 ### What M5b settles, and what it does not
 

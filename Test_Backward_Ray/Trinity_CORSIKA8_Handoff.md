@@ -26,14 +26,29 @@ withdrawn.
   local zenith at the emission point, geometric path length `s`, optical path
   `L_opt`.  No table, no interpolation nodes, no ODE integration — one regularized
   Gauss–Legendre leg per photon plus a 1-D root find.
-* **Status.**  Method validated against `ExactTracer` on 20 000 photons: 0 refused,
-  sight zenith ≤ 2.29 µrad (95th 0.073), geometric path ≤ 8.7 mm (95th 0.45 mm), at
-  **318 µs/photon = 20× the tracer**.  Gate passed (`Plan.md` §M5 milestones).
-* **What is *not* done.**  No compiled port (numba/C++), no extinction-on τ/L_opt
-  validation, the table predictor is untuned, no shower-level test, and the
-  **like-for-like head-to-head** (table lookup vs tracer vs inversion on *identical*
-  photons) has not been run.  That last one is the experiment that closes the
-  table-versus-inversion decision; it is scoped as the first task of M5b.
+* **Status (2026-12-19).**  M5b is run.  The **256-node leg is the usable setting**: on the canonical
+  105 000-photon record it passes `L_opt ≤ 3 cm` at every photon (0 of 103 499, worst 0.01539 m —
+  only **1.9× margin**), fails `|δs| ≤ 1 cm` on 2 photons (worst 0.01538 m), and beats the table on
+  84.6 % of photons by that measure.  The **curve table fails 495** photons on `L_opt` (worst 0.736 m)
+  and 2 434 on `|δs|`, every one of them inside 200 km.  See **§0c** for the figures and **§0b** for
+  the decisions.
+* **The strongest single result — the two methods fail in DISJOINT regimes.**  The table's failures
+  are all *base* photons: short, near-horizontal legs with the emission 0-0.7 km above a 3.0-3.1 km
+  detector (`h_p` 3.00-3.09 km, θ 89.9-90.0°, `s` 1.1-3.5 km), where its error is ~5e-4 relative and
+  purely geometric.  The leg's failures are all *returning* (turned/perigee) rays: `h_p` 107-119 km,
+  θ 90.4-91.1°, `s` 1 296-1 405 km.  Neither sample ever contained both, which is why the earlier
+  samples disagreed about who wins — and it is the physics basis for a hybrid.  Source:
+  `results/M5b_gate_worst.csv`.
+* **The cost verdict depends on the protocol, not the method.**  `_table_worker` times the FIRST
+  lookup on a freshly built table (**262 µs**), not a reused table (**154.8 µs**,
+  `results/M5b_lookup_bench.csv`), and the between-height branch of the production shape is
+  **2 968 µs**.  The leg's 225.5 µs is a *batch* number; one photon per call it is **1 127 µs**.  So
+  the table wins on reuse (1.4× batched, 7.3× per call) and loses when charged a build; against the
+  compiled C++ table (0.449 µs/photon) everything here is 345-55 000× away.
+* **What is *not* done.**  No compiled port (deferred, decision Q4), no extinction-on τ/L_opt
+  validation (**M5f**), no telescope-plane / impact test (**M5e** — the arrival figures stop at the
+  detector sphere's tangent plane), the table predictor is untuned, and the leg's convergence fix (a
+  graded grid in `t`) is proposed but not measured.  **Q5 is open** (see §0b).
 * **The one relationship to remember.**  `δs ≈ δpos ≈ s·δθ`.  Everything about
   tolerances follows from it; see §4 and §5.
 * **Do not** run bare `python`/`python3` for scripts: `/usr/bin/python3` is 3.6.8 with
@@ -48,7 +63,7 @@ withdrawn.
 Four reviewer decisions were taken and the like-for-like head-to-head was executed.  The state
 is now:
 
-* **θ is not needed on the production path.**  `traceCurvedGround(x0,y0,z0, dx,dy,dz, λ)`
+* **Q1 — the arrival zenith θ is not needed on the production path.**  `traceCurvedGround(x0,y0,z0, dx,dy,dz, λ)`
   (`Cherenkov.inl:2719`) takes the photon's own direction as an input, so `sin θ = p/u(h_obs)`
   is arithmetic; `cherenkov_hits.csv` stores the direction explicitly and carries no θ column.
   The position→θ root find is skipped on the production path and retained only as the M5
@@ -72,6 +87,9 @@ is now:
   **Q5 (open)**: whether `L_opt ≤ 3 cm` carries the `s ≤ 200 km` qualifier decides the 128-node
   leg — 0 failures inside 200 km versus 6 failures beyond it (max 45.8 mm, all at
   `s` = 1 160–1 213 km).  M5c decides.
+* **Q3 — τ to 1 % is deferred to M5f.**  Every record used here has `use_extinction = False`, so no
+  number in this handoff validates `τ`; the extinction-on record (τ to 1 %, the group index, the
+  perigee sum rule) is M5f.
 * **Accuracy trades places with the sample — and the whole record (98 499 photons) settles it as a
   per-photon count, not a percentile.**  The table **fails the 3 cm gate on 495 photons** (0.50 %,
   max **0.736 m**), every one of them at `s ≤ 37 km`: short, near-horizontal legs with the emission
@@ -89,7 +107,7 @@ is now:
   95th 27–47 s — 100 000 builds for this record), 196–252 µs per stored-height lookup and
   2.1–3.3 ms between heights.  Its production advantage is the compiled constant factor
   (0.449 µs with the build cached) and amortisation across photons sharing a direction.
-* **The yardstick is 0.449 µs/photon, not 170 µs.**  The C++ table + integration costs 0.449 µs
+* **Q4 — no compiled port yet; the yardstick is 0.449 µs/photon, not 170 µs.**  The C++ table + integration costs 0.449 µs
   with a 29.5 s / 214 MB build cached on disk (`corsika/applications/README_CHERENKOV.md`
   §13.2), so an 18 µs numpy leg is ~40× *slower* than the table it would replace.  The
   inversion's case is memory, no build, no refusal classes, no grid floor, tolerance-driven
@@ -123,6 +141,70 @@ is now:
 
 ---
 
+## 0c. The current state (2026-12-19) — the figures, the records, and the one open task
+
+**Two records, two roles.**
+* **Canonical for the figures and for every count: `random_photons_numba_with_returns.npz`** —
+  105 000 photons = 100 000 base + 5 000 *returning* (`is_returning_sample`), `trace_backend="numba"`,
+  primary model, extinction off.  **103 499** lie in the plotted plane: 88 803 above the detector,
+  14 696 below, θ 0.50-144.88°, 0 refusals.  Its table data is
+  `$SCRATCH/tbr/M5b_table_vs_inversion_numawr.npz` (103 499 dedicated builds, **542.9 s** wall on 8
+  workers, `$SCRATCH/log/map_kp257.log`).
+* **Validation reference: `random_photons_exact.npz`** — 100 000 photons from the M2-validated Python
+  `ExactTracer`, and the only record carrying `p_drift` / landing-radius diagnostics.  Its first
+  100 000 rows ARE the numba record's base sample, and the two agree to **0.16 mm** in path length and
+  **2.2e-6 µrad** in direction (200× below the gate), so the numba record is sound as the reference;
+  it simply cannot re-report those diagnostics.
+
+**The six figures** (`scripts/m5b_plot_map.py`; one 3-panel row each; leg = **256 nodes** throughout,
+the only setting that passes the gate; drawn from the notebook's own error-map primitives with a
+colour scale **per panel**):
+
+| file | quantity | photons | leg better on | median leg / table | max leg / table |
+|---|---|---|---|---|---|
+| `m5b_direction.png` | arrival zenith, each method's own direction output | 84 572 | 18.7 % | 5.0e-10 / 9.9e-10 urad | 9.0e-6 / 44.1 urad |
+| `m5b_position.png` | arrival position, `\|ds\| sin θ_obs` | 98 072 | 94.2 % | 9.5e-11 / 2.0e-5 m | 0.0154 / 0.736 m |
+| `m5b_timing.png` | arrival time, `\|dL_opt\| / c` | 98 852 | 83.9 % | 7.9e-9 / 7.0e-5 ns | 0.0513 / 2.45 ns |
+| `m5b_path.png` | geometric path `\|ds\|` | 98 072 | 94.2 % | 2.2e-10 / 2.2e-5 m | 0.0154 / 0.736 m |
+| `m5b_optical_path.png` | optical path `\|dL_opt\|` | 98 852 | 83.9 % | 2.4e-9 / 2.1e-5 m | 0.0154 / 0.736 m |
+| `m5b_lookup_steady.png` | lookup cost, table **reused** | 103 499 | 0.0 % | 225.5 / 154.8 us | — |
+
+Source: `$SCRATCH/log/plots4_kp363.log`; the same table is in `Result.md` §M5b ("The six figures").
+
+**The gate accounting on the canonical record** (task #1, `scripts/m5b_gate.py`):
+
+| config | `L_opt` > 3 cm | inside 200 km | max | `\|ds\|` > 1 cm | inside 200 km | max |
+|---|---|---|---|---|---|---|
+| curve table | 495 (0.478 %) | 495 | 0.736 m | 2 434 (2.35 %) | 2 434 | 0.7358 m |
+| leg 24 | 8 969 (8.67 %) | 389 | 19.66 m | 12 008 (11.6 %) | 1 814 | 19.71 m |
+| leg 128 | 86 (0.083 %) | **0** | 0.0559 m | 274 (0.265 %) | **0** | 0.0560 m |
+| **leg 256** | **0** | 0 | **0.01539 m** | **2** | 1 | 0.01538 m |
+
+Sources: `$SCRATCH/log/gate_kp363.log`, `results/M5b_gate.csv`, `results/M5b_gate_worst.csv`.
+**The table's 495 / 2 434 are identical to the 98 499-photon record** — its failures belong to the
+base sample, so the 5 000 returning rays add none; the leg's counts grow because they are new hard
+cases for it.  **The margin at 256 nodes is 1.9×**, not the 18× of the smaller record, and the photons
+that eat it are the returning rays (§0 bullet 2).  (The 14 840-photon with-returns record is also
+accounted, for provenance: table 54 / 236, leg 256 zero `L_opt` and 2 `|δs|` —
+`results/M5b_gate_wr.csv`, `$SCRATCH/log/gate_wr_kp363.log`.)
+
+**Q5 (open) — default reading set by the reviewer on 2026-12-19: STRICT.**  `L_opt ≤ 3 cm` everywhere,
+with no 200 km qualifier.  The 256-node leg already meets it; the cheaper *"128 nodes + `s ≤ 200 km`"*
+variant (86 `L_opt` failures, **0 of them inside 200 km**) is recorded as an option for **M5c** to
+decide against Trinity's real geometry.
+
+**Test state.**  **150 passed, 5 skipped** (2026-12-19T12:08:26-07:00, `$SCRATCH/log/suite4_kp363.log`).
+Six of the tests pin the figure labelling (`tests/test_m5b_plot_labels.py`), one the stage-H index
+round-trip, the rest the M5b protocol, module-vs-notebook, numba-build and photon-record checks.
+**`scripts/m5b_gate.py` has no unit test** — its numbers are checkable through `results/M5b_gate.csv`.
+
+**Execution rule.**  Heavy work runs on CHPC, never as a multi-worker pool on a login node: `sbatch`
+(the three sbatch files, `--export` lines in §9), or `ssh kp<node>` into an interactive allocation
+when the guest partition shows 0 idle.  Login-node load inflates the leg timings ~1.4× (251.7 µs
+against 204.9 µs at 256 nodes), so quote timings only from a batch run.
+
+---
+
 ## 1. Where the work stands
 
 The bench (`tbr/`) was built to test whether a curved-ray table can replace the
@@ -139,6 +221,18 @@ reuses the table's own mathematics — the `t = √(d + a²) − a` regularisati
 integrable `1/√(r − r_turn)` singularity — generalised from the reference cell's toy
 exponential atmosphere to the **primary spline** model, and adds a root find for the
 sight zenith.
+
+**Milestone state (2026-12-19).**
+
+| | state |
+|---|---|
+| M1 atmosphere · M2 `ExactTracer` vs the C++ DOPRI5 · M3 control set | **done** (M2: 20 rays, worst 5.7e-4 m / 1.1e-3 ns at 30°, 17×/9× margin) |
+| M4 backward table | **partial by design** — retired as the implementation route, retained as the accuracy reference (§6) |
+| M5a photon record · **M5b head-to-head** | **done except Q5** (§0b, §0c) |
+| M5c compiled inversion | **deferred** (decision Q4).  Its accuracy condition reads *met at 256 nodes*; its cost gate is the C++ 0.449 µs/photon |
+| M5d predictor independence | **not applicable** to the production shape — no root find, no bracket |
+| M5e shower-level / telescope plane | **not started** — the arrival figures stop at the detector sphere's tangent plane |
+| M5f extinction / τ | **not started** — every record used here has `use_extinction = False` |
 
 Deliverables produced this session (all inside this directory unless noted):
 
@@ -247,6 +341,50 @@ inputs rows and an `### M5 status` blurb.
 
 ---
 
+**2.9 The 2026-12-18/19 session — the figures, the canonical record, and task #1.**  What changed
+after §2.1-2.8 was written:
+
+1. **The figure set was rebuilt as six standalone files** — `plot/m5b_{direction,position,timing,path,
+   optical_path,lookup_steady}.png`, one 3-panel row each, leg = 256 nodes throughout.  The composite
+   figures (`m5b_inversion_vs_table.png`, `m5b_arrival_state.png`, `m5b_time_vs_table.png`) and the
+   per-row `m5b_row_*.png` files were **deleted**.
+2. **The colour scale became per panel, and the floor explicit.**  The notebook's
+   `make_comparison_row` shares one log norm between the two map panels; on this data the leg's
+   low-error half of the plane sits ~1e4 below the table's worst case (measured: 377 of 660 occupied
+   bins below the shared floor), so the clamped bins rendered as one flat plateau whose edge followed
+   the bin grid — a "carpet" that reads as an artifact.  `scripts/m5b_plot_map.py` now assembles the
+   row from the notebook's own primitives with a norm and a bar per panel.  In the same pass: the
+   notebook's tolerance marker and magenta contour were switched off (the bars span the data), titles
+   went to 11 pt (wrapped at 56 characters) and the in-panel notes to 9 pt (44).
+3. **A statistics bug was found and fixed**: the printed win fractions were being computed on the
+   *floored* arrays, which with a per-panel floor lets the floors decide the comparison (the win
+   fractions jumped to 95-100 %).  They now use the raw values.
+4. **The lookup cost was measured properly** (`scripts/m5b_lookup_bench.py` →
+   `results/M5b_lookup_bench.csv`): stored-height lookup **154.8 µs** steady state, **262.0 µs** on
+   its first call on a fresh table (what `_table_worker` times), **2 968 µs** between stored heights,
+   and the leg both batched (**21.6 / 58.2 / 113.7 / 225.5 µs** at 24/64/128/256 nodes) and one photon
+   per call (**981 / 1 037 / 1 127 µs**).  This flips the earlier "the table is slower" reading: the
+   table wins on reuse, the leg wins when the build is charged.
+5. **The canonical record changed** to `random_photons_numba_with_returns.npz` (105 000 = 100 000 base
+   + 5 000 returning; 103 499 in plane) and its table data was rebuilt: 103 499 builds, **542.9 s** on
+   8 workers.  The numba backend was verified equivalent to the M2-validated `ExactTracer` on the
+   100 000 shared photons (0.16 mm / 2.2e-6 µrad).
+6. **Stage H** (`scripts/m5b_stage_h.py`): the table's short-near-horizontal failures are a **node
+   budget, not a limit** — 0.736 m at `n_p=500` → 0.0268 → 0.00298 → **5.3e-5 m at `n_p=4000`**, with
+   three controls from the same corner converging on the same ladder.
+7. **Task #1, the gate accounting on the canonical record** (`scripts/m5b_gate.py`, created because the
+   numbers had only ever lived in a scratch script): table 495 / 2 434, leg 24 8 969 / 12 008, leg 128
+   86 / 274 (0 inside 200 km), **leg 256 0 / 2**.  It also names the worst photons, which is how the
+   1.9× margin at 256 nodes was traced to the **returning rays** (§0 bullet 2).
+8. **A labelling bug was fixed**: `scripts/m5b_stage_h.py` wrote the photon's *position in the map
+   sample* as `idx` (~900 rows low) and took the azimuth from the wrong record row; it now uses
+   `d["idx"]` and asserts the round-trip `rec["end_h_km"][idx] == h_p` before running.
+9. **The execution rule was set**: heavy work on CHPC (`sbatch`, or `ssh kp<node>` into an interactive
+   allocation), never a multi-worker pool on a login node.  The first attempt at the 103 499-build run
+   was a login-node job and was killed for exactly that reason.
+
+---
+
 ## 3. The M5 contract, the code, and every setting
 
 ### 3.1 Public API
@@ -351,6 +489,11 @@ not 19 %.
 ---
 
 ## 4. Every measured number from this session (copy-ready)
+
+**4.1-4.6 below are the ORIGINAL 100 000-photon exact record.**  The numbers the figures and
+counts now rest on - the six figures, the canonical gate accounting, the lookup bench, stage H
+and the numba-vs-exact equivalence - are in **section 0c**, each with the log or CSV behind it.
+
 
 ### 4.1 Photon record — generator vs its own physics (`random_photons_exact.npz`)
 
@@ -499,6 +642,43 @@ safety net then fires.
 
 ---
 
+### Traps found on 2026-12-18/19
+
+16. **A "carpet" of tiles in the low-error region of a map.**  *Symptom:* the leg's panel looks like
+    a blocky plateau in the half of the plane where it is most accurate.  *Cause:* the notebook's
+    `make_comparison_row` shares ONE log norm between both map panels, and the plotting floor clamps
+    everything below it to one colour; on this data 377 of 660 occupied bins sit below the shared
+    floor, so the plateau's edge follows the bin grid.  *Fix:* `scripts/m5b_plot_map.py::_make_row`
+    assembles the row from the notebook's own primitives with a **norm per panel** and a per-panel
+    floor (`panel max × 1e-6`), stated in each bar's label.
+
+17. **Win fractions that jump to 95-100 %.**  *Symptom:* the printed "inversion better on" changes by
+    tens of percent after a plotting change.  *Cause:* the statistics were computed on the *floored*
+    arrays; with a floor per panel, the lower floor wins the comparison.  *Fix:* compute every printed
+    statistic on the **raw** values (`raw_inv`, `raw_tab` in `_make_row`).
+
+18. **"The table is slower than the leg."**  *Symptom:* the cost figure shows the table losing by
+    1.4×.  *Cause:* `_table_worker` times the **first** lookup on a freshly built table (262 µs), not a
+    reused table (154.8 µs), and the leg's number is a *batch* figure (225.5 µs) that becomes 1 127 µs
+    one photon per call.  *Fix:* quote the protocol with the number; `scripts/m5b_lookup_bench.py` and
+    `results/M5b_lookup_bench.csv` are the reference.
+
+19. **Indices in `results/M5b_stage_h.csv` naming the wrong photon.**  *Symptom:* looking up a row
+    index in `random_photons_exact.npz` gives a different altitude.  *Cause:* the map sample's `idx`
+    was written as a **position** in the npz (~900 rows low, since the sample drops ground-blocked
+    photons) and the azimuth was read from the wrong record row.  *Fix:* use `d["idx"]`; the script
+    now asserts `rec["end_h_km"][idx] == h_p` before running.
+
+20. **`tol=None` crashes the notebook's row builder.**  *Symptom:* `TypeError: unsupported format
+    string passed to NoneType.__format__`.  *Cause:* `make_comparison_row` formats `tol` unconditionally
+    in its colour-bar label.  *Fix:* we no longer call it — `_make_row` assembles the row and passes
+    `tol=None` straight to `_make_log_colorbar` (which handles it).
+
+21. **A 154 km discrepancy between the cloud and the guide lines.**  *Symptom:* the photon cloud does
+    not line up with the straight-chord zenith lines.  *Cause:* the notebook draws those lines in the
+    **Cartesian** plane (`h_obs + s cos θ`), while `h_p` is a radial altitude.  *Fix:* plot
+    `z = r_p cos φ − R_E`, which is what `main()` does (and `_relabel_axes` says so on the axis).
+
 ## 6. The table-versus-inversion decision (the state of the argument)
 
 The question asked at the end of the session was: *is the forward inversion better than
@@ -560,15 +740,26 @@ approved.  Both are now open reviewer questions with pre-registered acceptance c
 
 ---
 
+**Answered since this list was written (2026-12-19).**  Question 1 is **Q1** (answered: theta is
+not needed on the production path), question 2 is **Q2** (tolerances, with the 200 km qualifier
+on s), question 3 is **Q3** (tau deferred to M5f), question 4 is **Q4** (no compiled port yet).
+**Q5 is new and still open**: does L_opt <= 3 cm carry the same s <= 200 km qualifier?  The
+reviewer default reading is **strict** (no qualifier); the 256-node leg meets it either way, and
+the cheaper 128-node + 200 km variant (0 failures inside 200 km) is for **M5c** to decide against
+Trinity real geometry.  Also settled: the **105 000-photon numba record is canonical** for the
+figures and counts, with the 100 000-photon exact record kept as the validation reference because
+it carries the p_drift / radius diagnostics (section 0c).
+
 ## 8. Next steps, with acceptance criteria
 
 | id | task | acceptance |
 |---|---|---|
-| **M5b** | the like-for-like head-to-head: `backward_table.lookup` on the photon record's own `(θ, h_obs)` pairs, `ExactTracer` on the same photons, and the inversion on the same photons, **same atmosphere model** | per-photon wall time with the table's cold/warm split separate and the build excluded; position, direction and path length against the tracer; no mixing of the 990-cell control grid with the photon record |
-| **M5b'** | 10⁵-photon accuracy run (the current record is 2×10⁴) | δθ ≤ 1e-2 deg, `|δs|` ≤ 1 cm, emission point recovered ≤ 1 cm, 0 in-domain refusals |
-| **M5c** | compiled implementation (numba first) | same accuracy on the same set, ≥10× the tracer single-thread, scaling with threads, **and faster than the table's cached 170 µs** |
-| **M5d** | predictor independence | the bracket is placed within 1° for ≥99 % of photons; results inside the M5b gate with `TABLE_POLISH_STEPS = 0` |
-| **M5e** | shower-level integration | defined once question 1 is answered |
+| **task #1** | **DONE 2026-12-19** - per-photon gate accounting on the canonical record, as a repo script | scripts/m5b_gate.py + results/M5b_gate.csv; numbers in section 0c |
+| **M5f** | extinction on: tau to 1 %, the group optical path, the perigee sum rule | tau ratio within 0.99-1.01 at every photon, and the group index (not the phase index) used for timing |
+| **M5e** | shower-level integration: the impact point / telescope-plane crossing | defined against the detector-plane geometry; the arrival figures currently stop at the sphere tangent plane |
+| **M5c** | compiled inversion port - only if the accuracy case closes | same accuracy on the same photons, measured against the C++ 0.449 us/photon, not the Python 170 us |
+| **leg fix** | a graded grid in t for the far grazing tail | the 86 L_opt failures at 128 nodes (all beyond 200 km) cleared below 256 nodes |
+| **Q5** | decide the binding reading | one reading recorded in Plan.md, both costs in section 0c |
 
 Cheap, non-blocking follow-ups the session identified:
 
@@ -652,6 +843,29 @@ pasting the cells into it.  Commit per document with the headline numbers in the
 
 ---
 
+**Scratch inventory (2026-12-19).**  `$SCRATCH/tbr/` holds the map data the figures are drawn from:
+`M5b_table_vs_inversion_numawr.npz` (11.4 MB, **the canonical record**, 103 499 photons),
+`M5b_table_vs_inversion.npz` (11.8 MB, the 98 499-photon exact record),
+`M5b_table_vs_inversion_wr_local.npz` (1.8 MB, the 14 840-photon with-returns record, kept for
+provenance), `M5b_headtohead.npz` (13.6 MB).  Two leftovers may be deleted:
+`M5b_headtohead_local_killed.npz` and any `*_killed` map npz.  Logs worth keeping:
+`$SCRATCH/log/{map_kp257,gate_kp363,gate_wr_kp363,plots4_kp363,suite4_kp363}.log`.
+
+**Running it.**  Heavy work goes to CHPC; the exports matter because every script takes its inputs
+from the environment:
+
+    sbatch --export=ALL,M5B_MAP_ALL=1,\
+      TBR_M5B_PHOTONS=$PWD/random_photons_numba_with_returns.npz,\
+      TBR_M5B_MAP_NPZ=$SCRATCH/tbr/M5b_table_vs_inversion_numawr.npz slurm/m5b_table_map.sbatch
+    sbatch --dependency=afterok:<map job> --export=ALL,\
+      TBR_M5B_PHOTONS=$PWD/random_photons_numba_with_returns.npz,\
+      TBR_M5B_MAP_NPZ=$SCRATCH/tbr/M5b_table_vs_inversion_numawr.npz slurm/m5b_plots.sbatch
+    TBR_M5B_PHOTONS=... TBR_M5B_MAP_NPZ=... $PY scripts/m5b_gate.py      # ~2 min, single process
+
+When `sinfo -s` shows the guest partition at 0 idle, `ssh kp<node>` into an interactive allocation and
+run there - that is how the 103 499-build run, the six figures and the gate accounting were produced.
+Do **not** start a multi-worker pool on a login node (trap 22).
+
 ## 10. What NOT to do
 
 1. **Never link against CORSIKA 8** and never modify anything under `corsika/` — the C++
@@ -679,6 +893,15 @@ pasting the cells into it.  Commit per document with the headline numbers in the
 
 ---
 
+22. Do not run a multi-worker job (`M5B_N_PROC` above 2) on a login node - use `sbatch` or an
+    interactive allocation.  The first 103 499-build attempt was killed for exactly this reason.
+23. Do not compare a first-lookup table time with a batched leg time (trap 18), or a steady-state
+    table time with a per-call leg time.  Always name the protocol next to the number.
+24. Do not compute a win fraction or a median on floored arrays (trap 17) - the floor then decides the
+    comparison.
+25. Do not treat `idx` in any M5b CSV as a row of the photon record without checking it round-trips to
+    `rec["end_h_km"]` (trap 19).
+
 ## 11. Glossary of the session's symbols and terms
 
 | term | meaning |
@@ -703,6 +926,22 @@ pasting the cells into it.  Commit per document with the headline numbers in the
 | `ATM_FILE` / `ABS_FILE` | the pinned atmosphere and extinction files (`tbr/paths.py`) |
 
 ---
+
+> **Superseded.**  The appendix below is the previous handoff (git HEAD, 2026-12-14), retained
+> verbatim for provenance.  Where it disagrees with §0 / §0b / §0c - for instance on whether the
+> table meets `L_opt <= 3 cm`, or on which record is canonical - **§0b and §0c are correct**.
+
+* **leg** - one pass of the regularized quadrature along the ray (`forward_state_leg`), with the sight
+  zenith GIVEN; "leg 256" means 256 Gauss-Legendre nodes.  This is the production shape, as opposed to
+  the **inverse** (position -> theta, ~20-30 sweeps, `forward_state`).
+* **arrival framing** - indexing the figures by the emission point while measuring the state at the
+  DETECTOR: position across the detector plane, arrival time, arrival direction.
+* **steady state (lookup)** - the table built once and reused.  Opposed to the **first** lookup on a
+  fresh table, which is what the one-build-per-photon protocol times (262 vs 154.8 us).
+* **per-panel norm** - a colour scale and colour bar per map panel, replacing the notebook's shared
+  norm (trap 16).
+* **returning rays** - the `is_returning_sample` photons: turned/perigee paths that arrive from above
+  the horizon.  They are the leg's hardest cases and the source of its 0.01539 m worst case.
 
 ## Appendix A — previous handoff, retained verbatim (git HEAD, 2026-12-14)
 
