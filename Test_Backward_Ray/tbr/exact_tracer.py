@@ -6,7 +6,7 @@ The ray equation `d/ds (n û) = ∇n` is integrated in **Cartesian** form, with 
 geometric path s as the independent variable:
 
     dx/ds = û                      dû/ds = (∇n − (û·∇n) û) / n
-    dL_opt/ds = n   (t = L_opt/c)  dτ/ds = α(h, λ)   (GEOMETRIC ds, as the C++ chord)
+    dL_opt/ds = n_group   (t = L_opt/c)  dτ/ds = α(h, λ)   (GEOMETRIC ds)
     L = s − s0                     (free, because s is the independent variable)
 
 Why Cartesian and not `(r, Φ)`: the `(r, Φ)` form carries a `1/sqrt(r−r_t)`
@@ -275,6 +275,7 @@ class ExactTracer:
                  h_max=20000.0, h_min=1e-3, safety=0.9, scale_frac=0.25):
         self.atm = (atm if is_model(atm)
                     else AtmFast(atm, extinction, wavelength_nm, dispersion))
+        self.f_group = getattr(self.atm, "f_group", self.atm.f_phase)
         # atol_tau is deliberately loose (1e-3 in tau, i.e. ~0.4 % of a 0.26
         # optical depth): alpha is PIECEWISE CONSTANT per 1 km slab, so the RK4
         # local error estimator for tau is O(h) and pessimistic by orders of
@@ -313,7 +314,7 @@ class ExactTracer:
         dydt[4] = (gy - un * u1) / n
         dydt[5] = (gz - un * u2) / n
         dydt[6] = atm.alpha(h)          # geometric ds, matching the C++ chord route
-        dydt[7] = n                     # dL_opt/ds
+        dydt[7] = 1.0 + N * self.f_group  # group optical path for timing
         self.evals += 1
 
     def _rk4(self, y, h):

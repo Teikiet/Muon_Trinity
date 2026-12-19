@@ -328,3 +328,70 @@ table only at node counts that fail the accuracy gate, and the compiled port of 
 table, whose C++ yardstick is 0.449 µs/photon plus a 29.5 s / 214 MB build
 (`corsika/applications/README_CHERENKOV.md` §13.2) — which, at 256 nodes (0 fails versus 495), it
 now does.  See `Plan.md` §M5 (*Reviewer decisions*, Q5, *Decision block*) and `Result.md` §M5 / §M5b.
+
+### CORSIKA 8 telescope-plane geometry benchmark
+
+From the repository root, run the fixed telescope benchmark on CHPC:
+
+```bash
+sbatch Test_Backward_Ray/slurm/c8_telescope_benchmark.sbatch \
+  --output "${SCRATCH:-/scratch/general/vast/u1520754}/tbr/C8_telescope_random_517.npz" \
+  --summary results/C8_telescope_random.csv
+```
+
+The default test configuration uses the earlier 15 m dish at 2,944 m,
+with telescope pointing inherited from the 88°/270° shower. Override
+`--observation-level`, `--telescope-x/y/z`, `--telescope-radius`,
+`--telescope-zenith`, and `--telescope-azimuth` as in C8. The
+`--recenter-track` option accepts an Earth-centered position in metres
+and a direction to move the center within the same plane.
+
+The archive stores the shared emission position, launch direction, wavelength,
+plane center, basis, radius, and reference results. In the `reference` and
+`prediction` arrays, columns are world impact `x,y,z`, arrival direction
+`dx,dy,dz`, geometric path in metres, and group optical path in metres.
+The CSV reports separate counts for aperture hits, edge cases, outside
+crossings and rays launched away from the plane. It also reports how often the
+C8 geometry pre-cuts would reject a reference hit.
+
+### M4 replay on the shared telescope photons
+
+Run the M4 table against the frozen C8 benchmark records:
+
+```bash
+scratch=${SCRATCH:-/scratch/general/vast/u1520754}
+sbatch Test_Backward_Ray/slurm/m4_telescope_replay.sbatch \
+  "$scratch/tbr/C8_telescope_random_517.npz" \
+  "$scratch/tbr/C8_telescope_offset_518.npz" \
+  --output "$scratch/tbr/m4_telescope_replay" \
+  --summary results/M4_telescope_replay.csv
+```
+
+This reuses the M5b benchmark table with 500 angular nodes per piece
+and builds at the exact emission height and wavelength. It reconstructs
+the world-coordinate observer-sphere state from the table's central angle,
+then integrates from that state to the telescope plane. If two physical
+sphere intersections exist, it chooses the one with the shorter estimated
+plane continuation. The geometric and group path corrections are signed
+so a plane crossing upstream of the sphere shortens the total path.
+The CSV reports unserved rays separately from aperture errors.
+
+### Full telescope scan for an M4 / M5 hybrid
+
+Run the scan and then render the maps on CHPC from the test directory:
+
+```bash
+scratch=${SCRATCH:-/scratch/general/vast/u1520754}
+sbatch slurm/telescope_hybrid_scan.sbatch --output "$scratch/tbr/Telescope_hybrid_scan.npz"
+# After the scan finishes:
+MPLBACKEND=Agg /uufs/chpc.utah.edu/common/home/u1520754/miniconda3/bin/python \
+  scripts/telescope_hybrid_maps.py "$scratch/tbr/Telescope_hybrid_scan.npz" \
+  --plots plot --cells results/Telescope_hybrid_cells.csv
+```
+
+The plots share the M5b heat-map drawing code and show the measured grid
+without smoothing. Error maps use the worst answered sample per cell.
+The runtime map reports medians over paired, warmed scalar calls with
+construction excluded. The routing map applies the four agreed error
+limits and aperture classification to every reachable sampled ray in
+each cell, with a separate requirement for a measured M4 speedup.

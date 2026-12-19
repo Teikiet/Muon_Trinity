@@ -1,0 +1,7 @@
+sample,rays,boundary_limited,reference_crossings,reference_hits,design_disagreements,ambiguous,crossing_disagreements,aperture_disagreements,group_over_3cm,max_impact_error_m,max_group_error_m,max_reference_reciprocity_m,straight_aperture_disagreements,c8_precheck_false_rejections,c8_upgoing_false_rejections
+all,1000,124,800,400,0,0,0,0,0,8.628523775872387e-05,2.7781092285295017e-05,9.539630264221369e-05,249,0,0
+inside,200,23,200,200,0,0,0,0,0,2.865154873149289e-05,9.159783076029271e-06,3.1061470509266645e-05,74,0,0
+edge_inside,200,25,200,200,0,0,0,0,0,2.777490156423754e-05,2.7781092285295017e-05,2.5271438062205995e-05,118,0,0
+edge_outside,200,19,200,0,0,0,0,0,0,8.628523775872387e-05,1.2903297829325311e-05,9.539630264221369e-05,55,0,0
+outside,200,24,200,0,0,0,0,0,0,6.87597244122413e-05,4.828667442779988e-06,5.226675421004268e-05,2,0,0
+away,200,33,0,0,0,0,0,0,0,0.0,0.0,0.0,0,0,0

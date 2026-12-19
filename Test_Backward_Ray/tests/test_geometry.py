@@ -22,6 +22,57 @@ def test_telescope_basis_matches_the_cpp_formulas():
     assert np.allclose(y, np.cross(z, x))
 
 
+@pytest.mark.parametrize("zenith, vertical", [(0.0, -1.0), (180.0, 1.0)])
+def test_vertical_telescope_uses_cpp_x_axis_fallback(zenith, vertical):
+    x, y, z = g.telescope_basis(np.deg2rad(zenith), 1.9)
+    np.testing.assert_array_equal(x, [1.0, 0.0, 0.0])
+    np.testing.assert_allclose(y, [0.0, vertical, 0.0], atol=1e-15)
+    np.testing.assert_allclose(z, [0.0, 0.0, vertical], atol=1e-15)
+
+
+def test_corsika_plane_applies_offsets_shower_pointing_and_aperture():
+    plane = g.TelescopePlane.from_corsika(2944, 15, -1, -1, x_m=30, y_m=-5, z_m=12,
+                                           shower_zenith_deg=88, shower_azimuth_deg=270)
+    np.testing.assert_array_equal(plane.center_m, [30, -5, g.EARTH_RADIUS_M + 2956])
+    np.testing.assert_allclose(plane.normal, [0, -np.sin(np.deg2rad(88)),
+                                             -np.cos(np.deg2rad(88))], atol=1e-15)
+    local = np.array([[14.99, 0.0, -100.0], [0.0, 15.01, -100.0]])
+    launch = plane.center_m + local @ plane.basis
+    impact, path = plane.straight_crossing(launch, plane.normal)
+    np.testing.assert_allclose(path, [100, 100], atol=1e-9)
+    np.testing.assert_allclose(plane.local_position(impact), local * [1, 1, 0], atol=1e-9)
+    np.testing.assert_array_equal(plane.aperture_radius(impact) <= plane.radius_m, [True, False])
+    assert np.isnan(plane.straight_crossing(launch, plane.basis[0])[1]).all()
+    assert np.isnan(plane.straight_crossing(launch, -plane.normal)[1]).all()
+
+
+def test_corsika_plane_recenters_on_track_in_same_plane_and_preserves_axes():
+    plane = g.TelescopePlane.from_corsika(2944, 15, 90, 270)
+    selected = plane.center_m + 20.0 * plane.basis[0]
+    start = selected - 150.0 * plane.normal
+    moved = plane.recentered_on(start, plane.normal)
+    np.testing.assert_allclose(moved.center_m, selected, atol=1e-9)
+    np.testing.assert_array_equal(moved.basis, plane.basis)
+    assert moved.radius_m == plane.radius_m
+    assert plane.recentered_on(start, -plane.normal) is plane
+    assert plane.recentered_on(start, plane.basis[0]) is plane
+
+
+def test_corsika_curved_gates():
+    plane = g.TelescopePlane.from_corsika(2944, 15, 90, 0)
+    # The second ray clears the 10-radius straight margin at 100 km but
+    # falls within C8's added curvature margin. The third is outward and
+    # already above the only possible radii in the disk.
+    launches = plane.center_m + np.array([[-1000.0, 200.0, 0.0],
+                                          [-100_000.0, 200.0, 0.0],
+                                          [-1000.0, 0.0, 500.0]])
+    directions = np.array([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    valid, upgoing = plane.curved_precheck(launches, directions)
+    np.testing.assert_array_equal(valid, [False, True, False])
+    np.testing.assert_array_equal(upgoing, [False, False, False])
+    assert plane.curved_precheck(plane.center_m + [1000, 0, 500], directions[0])[1]
+
+
 def test_position_points_up_but_the_pointing_vector_points_down():
     """The C++ builds positions with +cos and the telescope Z with -cos (:1892)."""
     assert np.allclose(g.unit_radial(0.0, 0.0), [0.0, 0.0, 1.0])

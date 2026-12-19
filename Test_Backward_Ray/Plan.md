@@ -714,6 +714,52 @@ table, cached / new zenith), 370.8 µs / 276.8 ms (split candidate), 318 µs (in
 | the regularized `t = √(d + a²) − a` substitution | the table as the source of truth |
 | the M4f instrumentation proposal (still unapproved) | — it stays proposed, but leaves the critical path |
 
+### C8 telescope geometry before the port
+
+Use a fixed CORSIKA 8 telescope plane in `Test_Backward_Ray`. Reproduce the
+observation-level and telescope offsets, the pointing basis with its vertical
+fallback, the 2-D aperture cut, and the geometry of applying a selected
+re-centering track. Evaluate C8's straight crossing and curved-ray pre-cuts
+alongside the curved reference so false rejections can be counted.
+
+Use `scripts/c8_telescope_benchmark.py` to generate a seeded record with
+random wavelengths, ranges, and directions. Sample inside and outside the
+aperture, on both sides of the rim, and away from the plane. Save each launch
+state and the plane frame so every candidate can receive the same input.
+Measure crossing and aperture agreement against the Cartesian tracer on the
+same atmosphere and report impact and group-path errors. Include an offset
+or re-centered telescope as a second geometry.
+
+M5 uses the frame directly. The completed M4 replay uses a signed
+sphere-to-plane continuation from its predicted state. At 500 angular nodes
+with the exact height stored, M4 left 148 reference crossings unserved and
+misclassified 89 aperture decisions among answered rays. M5 passed all
+6,000 paired decisions. See Result.md for coverage and error details.
+This shared geometry check comes before integrating a replacement in C8.
+
+### M4 and M5 detector-plane routing scan
+
+Rotate the 15 m telescope at 2,944 m to each arrival sight zenith from
+0° to 100°. Use 1° increments across the full span and 0.1° from 85° to
+96°, with explicit 89.95° and 90.05° rows. Cover sea-level-adjacent heights
+through 119.9 km, with extra heights around the observation sphere and
+between M4 stored heights. For each cell, trace the reachable radial
+branches at 400, 550, and 700 nm through the disk center and two points
+near its rim. Use the primary atmosphere, group timing, and the MODTRAN
+extinction slabs for the independent Cartesian reference.
+
+An M4 candidate cell requires every reachable sample to produce a plane
+crossing and the correct aperture decision within 1 cm impact error,
+0.01° direction error, 0.1 ns timing error, and 1% relative optical-depth
+error. Report geometric path and absolute absorption-probability errors
+as separate quantities. Measure warmed scalar CPU time for M4 sphere
+lookup, M4 with the signed plane continuation, and M5 through the plane
+with extinction. A speed-qualified cell requires M4's full plane route
+to be faster on each matched sample. An M5 fallback is qualified only
+where its sampled rays pass the same limits. The cells provide evidence
+for a subsequent routing rule using the tested detector pointings,
+production heights, wavelengths, and aperture offsets.
+
 ### C++ implementation plan (proposal)
 
 1. port `_leg_quadrature`, `_u_rise` (the stable Δu) and the 50-node primary spline
@@ -745,8 +791,8 @@ table, cached / new zenith), 370.8 µs / 276.8 ms (split candidate), 318 µs (in
 | M5b | forward lookup vs `ExactTracer` on 10⁵ photons **plus the three-way head-to-head** — **run 2026-12-17**, `Result.md` §M5b | inverse (the stress test): δθ ≤ 1e-2 deg **pass** (2.33 µrad), `\|δs\|` ≤ 1 cm **pass** (8.05 mm), 0 refusals **pass**.  Production leg (decision 1): `\|δs\|` **16.79 m at 24 nodes** (fail); at 128 nodes 45.8 mm worst = **6 fails of 98 499, all at `s` > 1 100 km** (pass or fail depends on Q5); at **256 nodes 1.65 mm worst, 0 fails — pass**.  On the whole record the table **fails too**: 495 photons over 3 cm, max 0.736 m, all at `s` ≤ 37 km (stage H: a node budget, not a limit).  Per-photon wall time with the table's cold/warm split separate: reported |
 | M5c | compiled implementation | **re-based by decision 4**: same accuracy on the same set, and measured against the **C++ yardstick 0.449 µs/photon** (`traceCurvedGround`), not the Python 170 µs.  Deferred until M5b's accuracy case is closed |
 | M5d | predictor independence | bracket placed within 1° for ≥99 % of photons; results inside the M5b gate with the predictor disabled.  **Not applicable to the production shape** (no root find, no bracket); it applies only to the retained inverse |
-| M5e | shower-level integration | re-defined by decision 1: the production shape is the leg, so the integration question is the impact / telescope-plane crossing, not θ |
-| M5f | extinction on: τ to 1 %, the group optical path, the perigee sum rule | decision 3: τ ratio within 0.99–1.01 at every photon, and the group index (not the phase index) used for timing |
+| M5e | shower-level telescope-plane crossing | **Passed standalone replay.** All 6,229 recorded CORSIKA bunches and 768 shifted-plane controls agreed with the Cartesian reference on crossings and 15 m aperture decisions. Worst impact differences were 2.77 µm and 0.149 mm, respectively. See Result.md §M5e for coverage and the near-parallel guard. |
+| M5f | extinction on: τ to 1 %, the group optical path, the perigee sum rule | **Passed at 400 nm** on all 105,000 canonical geometries. Zero τ or group-path failures. Worst relative τ error 3.96e-7 and worst group-path error 15.44 mm. The sum check passed on all 5,001 returning trajectories. See Result.md §M5f. |
 
 ### Open questions for the reviewer
 

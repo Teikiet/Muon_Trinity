@@ -6,18 +6,19 @@ Source anchors: `applications/muon_cherenkov_3d.cpp` (commit recorded in
   * A POSITION at zenith angle theta and azimuth phi is
         P = r * (sin t cos p, sin t sin p, cos t)                     :1887-1890
     with `cos` POSITIVE: the observer sits above the Earth's centre.
-  * The TELEPHONE/observation BASIS is                          :1891-1896
+  * The telescope observation basis is
         Z = (sin T cos A, sin T sin A, -cos T)      (pointing direction, down)
         X = (-sin A,        cos A,        0)        (in the local horizontal)
         Y = Z x X
-    Note the sign: Z is the *negated* radial direction, because it points from
-    the telescope along the line of sight.  Mixing the two up rotates every
-    landing point by 180 deg in the meridian plane, so it is asserted in tests.
+    The vertical component of Z has the CORSIKA telescope convention:
+    zenith 0 points down and zenith 180 degrees points up.
 
 All angles in radians here; the CLI uses degrees.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -29,6 +30,7 @@ __all__ = [
     "absolute_z",
     "height_asl",
     "unit_radial",
+    "TelescopePlane",
     "telescope_basis",
     "position_from_zenith",
     "direction_from_zenith",
@@ -62,9 +64,73 @@ def telescope_basis(tel_zenith_rad, tel_azimuth_rad):
     """
     t, a = float(tel_zenith_rad), float(tel_azimuth_rad)
     z = np.array([np.sin(t) * np.cos(a), np.sin(t) * np.sin(a), -np.cos(t)])
-    x = np.array([-np.sin(a), np.cos(a), 0.0])
+    x = (np.array([-np.sin(a), np.cos(a), 0.0])
+         if np.hypot(z[0], z[1]) > 1e-10 else np.array([1.0, 0.0, 0.0]))
     y = np.cross(z, x)
     return x, y, z
+
+
+@dataclass(frozen=True)
+class TelescopePlane:
+    """CORSIKA 8 telescope-projection frame and circular aperture."""
+
+    center_m: np.ndarray
+    basis: np.ndarray
+    radius_m: float
+
+    @classmethod
+    def from_corsika(cls, observation_level_m, radius_m, zenith_deg, azimuth_deg,
+                     *, x_m=0.0, y_m=0.0, z_m=0.0, shower_zenith_deg=None,
+                     shower_azimuth_deg=None):
+        """Build from C8 CLI values, including shower pointing defaults."""
+        zenith = shower_zenith_deg if zenith_deg < 0.0 else zenith_deg
+        azimuth = shower_azimuth_deg if azimuth_deg < 0.0 else azimuth_deg
+        if zenith is None or azimuth is None:
+            raise ValueError("Telescope pointing needs an explicit angle or the shower angle")
+        if (not np.isfinite([observation_level_m, x_m, y_m, z_m, radius_m, zenith, azimuth]).all()
+                or radius_m <= 0 or not 0 <= zenith <= 180):
+            raise ValueError("Expected finite telescope coordinates, a positive radius and valid pointing")
+        center = np.array([x_m, y_m, absolute_z(observation_level_m + z_m)])
+        return cls(center, np.array(telescope_basis(*np.deg2rad([zenith, azimuth]))), radius_m)
+
+    @property
+    def normal(self):
+        return self.basis[2]
+
+    def local_position(self, world_m):
+        return (np.asarray(world_m) - self.center_m) @ self.basis.T
+
+    def local_direction(self, world_direction):
+        return np.asarray(world_direction) @ self.basis.T
+
+    def aperture_radius(self, world_m):
+        return np.linalg.norm(self.local_position(world_m)[..., :2], axis=-1)
+
+    def straight_crossing(self, origin_m, direction):
+        """Match the C8 straight intersection, including its forward-ray cut."""
+        origin = np.asarray(origin_m, dtype=float)
+        direction = np.asarray(direction, dtype=float)
+        den = self.local_direction(direction)[..., 2]
+        num = -self.local_position(origin)[..., 2]
+        t = np.divide(num, den, out=np.full_like(num, np.nan), where=np.abs(den) >= 1e-10)
+        t = np.where(t > 0.0, t, np.nan)
+        return origin + t[..., None] * direction, t
+
+    def recentered_on(self, track_position_m, track_direction):
+        """Apply a selected C8 correction track, retaining the original plane."""
+        center, distance = self.straight_crossing(track_position_m, track_direction)
+        return replace(self, center_m=center) if np.isfinite(distance) else self
+
+    def curved_precheck(self, origin_m, direction):
+        """Return C8's straight precheck and upgoing pre-cut as separate masks."""
+        impact, distance = self.straight_crossing(origin_m, direction)
+        margin = 10.0 * self.radius_m + 1.5 * distance**2 / (2.0 * 2.4e7)
+        precheck = np.isfinite(distance) & (self.aperture_radius(impact) <= margin)
+        radial = np.sum(np.asarray(origin_m) * direction, axis=-1)
+        upgoing_cut = ((radial >= 0.0)
+                       & (np.linalg.norm(origin_m, axis=-1)
+                          > np.linalg.norm(self.center_m) + self.radius_m))
+        return precheck, upgoing_cut
 
 
 def position_from_zenith(radius_m, zenith_rad, azimuth_rad):

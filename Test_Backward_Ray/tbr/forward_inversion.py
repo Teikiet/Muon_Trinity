@@ -14,9 +14,11 @@ reviewer decision Q1, 2026-12-17), `theta_from_invariant`, and the optional comp
 `_leg_quadrature_split` used to reach the reviewer's 3 cm / 0.1 ns optical-path target.
 """
 
+from functools import cache
+
 import numpy as np
 
-from .atmosphere import EARTH_RADIUS_M
+from .atmosphere import EARTH_RADIUS_M, dispersion_factors
 from .model import make_model, model_label, spline_S_and_dS
 
 # ---------------------------- user settings ----------------------------
@@ -65,15 +67,15 @@ def _N_and_dNdh(h_km):
     return np.where(above, 0.0, N), np.where(above, 0.0, N * dS)
 
 
-def _u_and_uprime(h_km):
+def _u_and_uprime(h_km, f_phase=_FPH):
     """u = n r [m] and du/dr of the primary model, vectorised."""
     N, dN = _N_and_dNdh(h_km)
     r = R_E + np.asarray(h_km, dtype=float) * 1000.0
-    n = 1.0 + _FPH * N
-    return n * r, n + _FPH * r * dN
+    n = 1.0 + f_phase * N
+    return n * r, n + f_phase * r * dN
 
 
-def _u_rise(h_low_km, rise_m, N_low):
+def _u_rise(h_low_km, rise_m, N_low, f_phase=_FPH):
     """Stable u(h_low + rise) - u(h_low) [m]; h_low and N_low shaped to broadcast.
 
     rise + f * [(N_hi - N_low) r_hi + N_low rise], so no two Earth-sized numbers
@@ -82,16 +84,26 @@ def _u_rise(h_low_km, rise_m, N_low):
     d = np.asarray(rise_m, dtype=float)
     h_low_km = np.asarray(h_low_km, dtype=float)
     N_low = np.asarray(N_low, dtype=float)
-    N_hi, _ = _N_and_dNdh(h_low_km + d / 1000.0)
+    h_high = h_low_km + d / 1000.0
+    N_hi, _ = _N_and_dNdh(h_high)
     r_hi = (R_E + h_low_km * 1000.0) + d
-    return d + _FPH * ((N_hi - N_low) * r_hi + N_low * d)
+    N_rise = N_hi - N_low
+    # Near a turning point the first quadrature node can be nanometres from
+    # the lower endpoint. Subtracting spline values there can overwhelm d.
+    # A midpoint derivative gives the index rise with cubic error in d.
+    tiny = (np.abs(d) < 1e-3) & (h_high < _H_TOP_KM)
+    if np.any(tiny):
+        _, slope = _N_and_dNdh((h_low_km + 0.0005 * d)[tiny])
+        N_rise = np.array(N_rise, copy=True)
+        N_rise[tiny] = np.broadcast_to(d, N_rise.shape)[tiny] * slope
+    return d + f_phase * (N_rise * r_hi + N_low * d)
 
 
 _QUAD_X, _QUAD_W = np.polynomial.legendre.leggauss(QUAD_NODES)
 
 
 def _leg_quadrature(h_low_km, rise_m, p, margin, uprime_low, N_low, want_lengths=False,
-                    quad=None):
+                    quad=None, f_phase=_FPH, f_group=_FPH):
     """One monotone radial leg: central angle [rad], geometric and optical length [m].
 
     All inputs are 1-D arrays of n rays; margin = u(h_low) - p >= 0 anchors the
@@ -114,13 +126,14 @@ def _leg_quadrature(h_low_km, rise_m, p, margin, uprime_low, N_low, want_lengths
     impact = p[moving]
     mar = np.maximum(margin[moving], 0.0)
     a = np.sqrt(mar / uprime_low[moving])
+    phase_factor = np.broadcast_to(f_phase, rise_m.shape)[moving, None]
 
     # t = sqrt(d + a^2) - a without cancellation, and d = t (t + 2a)
     t_end = d_end / (np.sqrt(d_end + a * a) + a)
     t = 0.5 * t_end[:, None] * (1.0 + qx)
     d = t * (t + 2.0 * a[:, None])
     r = (R_E + h[:, None] * 1000.0) + d
-    delta = mar[:, None] + _u_rise(h[:, None], d, N_low[moving][:, None])
+    delta = mar[:, None] + _u_rise(h[:, None], d, N_low[moving][:, None], phase_factor)
     denominator = np.sqrt(np.maximum(delta * (2.0 * impact[:, None] + delta), 0.0))
     base = t_end[:, None] * qw * (t + a[:, None]) / np.maximum(denominator, 1e-300)
 
@@ -129,17 +142,18 @@ def _leg_quadrature(h_low_km, rise_m, p, margin, uprime_low, N_low, want_lengths
         u_node = impact[:, None] + delta          # u = p + delta, exactly
         length[moving] = np.sum(base * u_node, axis=1)
         N_node, _ = _N_and_dNdh(h[:, None] + d / 1000.0)
-        optical[moving] = np.sum(base * u_node * (1.0 + _FPH * N_node), axis=1)
+        group_factor = np.broadcast_to(f_group, rise_m.shape)[moving, None]
+        optical[moving] = np.sum(base * u_node * (1.0 + group_factor * N_node), axis=1)
     return (angle, length, optical) if want_lengths else angle
 
 
 # ---------------------------- forward map ----------------------------
-def prepare_query(h_obs_km, h_p_km):
+def prepare_query(h_obs_km, h_p_km, f_phase=_FPH):
     """Per-photon constants of the forward map (computed once per query)."""
     h_obs_km = np.asarray(h_obs_km, dtype=float)
     h_p_km = np.asarray(h_p_km, dtype=float)
-    u_obs, upr_obs = _u_and_uprime(h_obs_km)
-    u_p, upr_p = _u_and_uprime(h_p_km)
+    u_obs, upr_obs = _u_and_uprime(h_obs_km, f_phase)
+    u_p, upr_p = _u_and_uprime(h_p_km, f_phase)
     N_obs, _ = _N_and_dNdh(h_obs_km)
     N_p, _ = _N_and_dNdh(h_p_km)
     return {"h_obs": h_obs_km, "h_p": h_p_km, "u_obs": u_obs, "upr_obs": upr_obs,
@@ -200,23 +214,25 @@ def forward_from_theta(q, theta_deg, lengths=True):
     return phi, theta_emit, s, optical
 
 
+def _turn_geometry(q, ids, depth_km, f_phase=_FPH):
+    h_turn = q["h_obs"][ids] - depth_km
+    p, upr_turn = _u_and_uprime(h_turn, f_phase)
+    N_turn, _ = _N_and_dNdh(h_turn)
+    rise_up = (q["h_p"][ids] - h_turn) * 1000.0
+    return h_turn, p, upr_turn, N_turn, rise_up
+
+
 def _turned_legs(q, ids, depth_km, lengths=True):
     """Perigee branch: the sight line dips below the horizon, turns, climbs to h_p.
 
     The root-find variable is the perigee depth below the detector, so no inner
     solve is needed: u at the perigee IS the invariant p.
     """
-    h_obs = q["h_obs"][ids]
-    h_p = q["h_p"][ids]
     u_obs = q["u_obs"][ids]
-    h_turn = h_obs - depth_km
-    u_turn, upr_turn = _u_and_uprime(h_turn)
-    N_turn, _ = _N_and_dNdh(h_turn)
-    p = u_turn
+    h_turn, p, upr_turn, N_turn, rise_up = _turn_geometry(q, ids, depth_km)
     zero = np.zeros_like(p)
     a_dn, s_dn, o_dn = _leg_quadrature(h_turn, depth_km * 1000.0, p, zero,
                                        upr_turn, N_turn, True)
-    rise_up = (h_p - h_turn) * 1000.0
     a_up, s_up, o_up = _leg_quadrature(h_turn, rise_up, p, zero,
                                        upr_turn, N_turn, True)
     delta_p = _u_rise(h_turn, rise_up, N_turn)
@@ -666,7 +682,8 @@ LEG_PANELS = 1   # sub-panels per leg; 1 reproduces the M5 single-panel quadratu
 
 
 def _leg_quadrature_split(h_low_km, rise_m, p, margin, uprime_low, N_low,
-                          panels=LEG_PANELS, want_lengths=False, edges_km=None, quad=None):
+                          panels=LEG_PANELS, want_lengths=False, edges_km=None, quad=None,
+                          f_phase=_FPH, f_group=_FPH):
     """`_leg_quadrature` over sub-intervals of [h_low, h_low + rise].
 
     The primary spline is only C^2 across its 50 file knots, so a single Gauss panel
@@ -695,13 +712,14 @@ def _leg_quadrature_split(h_low_km, rise_m, p, margin, uprime_low, N_low,
     def _step(step):
         nonlocal h, mar, upr, Nl, left, angle, length, optical
         step = np.clip(np.asarray(step, dtype=float), 0.0, left)
-        a_i, s_i, o_i = _leg_quadrature(h, step, p, mar, upr, Nl, True, quad=quad)
+        a_i, s_i, o_i = _leg_quadrature(h, step, p, mar, upr, Nl, True, quad=quad,
+                                          f_phase=f_phase, f_group=f_group)
         angle += a_i
         length += s_i
         optical += o_i
-        mar = mar + _u_rise(h, step, Nl)
+        mar = mar + _u_rise(h, step, Nl, f_phase)
         h = h + step / 1000.0
-        upr, _ = _u_and_uprime(h)
+        _, upr = _u_and_uprime(h, f_phase)
         Nl, _ = _N_and_dNdh(h)
         left = left - step
         return step
@@ -720,7 +738,7 @@ def _leg_quadrature_split(h_low_km, rise_m, p, margin, uprime_low, N_low,
     return (angle, length, optical) if want_lengths else angle
 
 
-def _depth_from_p(h_obs_km, p, iters=60):
+def _depth_from_p(h_obs_km, p, iters=60, f_phase=_FPH):
     """Perigee depth h_obs - h_turn with u(h_turn) = p (vectorized bisection).
 
     u is monotone with du/dr = O(1), so this is a well-conditioned scalar solve on the
@@ -732,7 +750,7 @@ def _depth_from_p(h_obs_km, p, iters=60):
     hi = np.array(h_obs_km, dtype=float)
     for _ in range(int(iters)):
         mid = 0.5 * (lo + hi)
-        u_mid, _ = _u_and_uprime(mid)
+        u_mid, _ = _u_and_uprime(mid, f_phase)
         left = u_mid < p
         lo = np.where(left, mid, lo)
         hi = np.where(left, hi, mid)
@@ -751,7 +769,68 @@ def forward_state_leg(h_obs_km, h_p_km, theta_deg, panels=LEG_PANELS, edges_km=N
     sin(theta) = p / u(h_obs).  `panels` / `edges_km` / `quad` control the composite leg
     (see `_leg_quadrature_split`); the defaults reproduce the M5 single-panel quadrature.
     """
-    q = prepare_query(h_obs_km, h_p_km)
+    return _forward_state_leg(h_obs_km, h_p_km, theta_deg, panels, edges_km, quad)[:6]
+
+
+_TAU_QUAD = np.polynomial.legendre.leggauss(64)
+
+
+@cache
+def _group_quadrature():
+    return np.polynomial.legendre.leggauss(256)
+
+
+def _leg_optical_depth(h_low_km, rise_m, p, margin, N_low, f_phase, profile):
+    """Integrate alpha * ds, splitting exactly at each extinction slab boundary."""
+    heights_m, alpha_slab = profile
+    h_low_m = 1000.0 * h_low_km
+    h_high_m = h_low_m + rise_m
+    tau = np.zeros_like(rise_m)
+    phases = np.broadcast_to(f_phase, rise_m.shape)
+    for k in np.flatnonzero(alpha_slab > 0.0):
+        lo = np.maximum(h_low_m, heights_m[k]) if k else h_low_m
+        hi = np.minimum(h_high_m, heights_m[k + 1])
+        ids = np.flatnonzero(hi > lo)
+        if not ids.size:
+            continue
+        h = lo[ids] / 1000.0
+        phase = phases[ids]
+        mar = margin[ids] + _u_rise(h_low_km[ids], lo[ids] - h_low_m[ids], N_low[ids], phase)
+        _, upr = _u_and_uprime(h, phase)
+        N, _ = _N_and_dNdh(h)
+        _, length, _ = _leg_quadrature(h, hi[ids] - lo[ids], p[ids], mar, upr, N, True,
+                                       quad=_TAU_QUAD, f_phase=phase)
+        tau[ids] += alpha_slab[k] * length
+    return tau
+
+
+def _extinction_profile(extinction, wavelength_nm):
+    lo, hi, fraction = extinction._lambda_weights(wavelength_nm)
+    alpha = extinction.alpha_slab[lo] + fraction * (
+        extinction.alpha_slab[hi] - extinction.alpha_slab[lo])
+    return extinction.heights_m, alpha
+
+
+def forward_state_extinction(h_obs_km, h_p_km, theta_deg, extinction, *,
+                             wavelength_nm=400.0, dispersion=True, quad=None):
+    """As forward_state_leg, with group optical length and a final optical depth array.
+
+    A single wavelength applies to the batch. The phase index sets the trajectory.
+    Refused rays have NaN optical depth. The extinction table is transparent above
+    its last height, matching the exact tracer. By default the geometric and group
+    optical paths use a 256-node rule per leg.
+    """
+    f_phase, f_group = dispersion_factors(wavelength_nm, dispersion)
+    profile = _extinction_profile(extinction, wavelength_nm)
+    if quad is None:
+        quad = _group_quadrature()
+    return _forward_state_leg(h_obs_km, h_p_km, theta_deg, LEG_PANELS, None, quad,
+                              f_phase, f_group, profile)
+
+
+def _forward_state_leg(h_obs_km, h_p_km, theta_deg, panels, edges_km, quad,
+                       f_phase=_FPH, f_group=_FPH, profile=None):
+    q = prepare_query(h_obs_km, h_p_km, f_phase)
     theta = np.asarray(theta_deg, dtype=float)
     p = q["u_obs"] * np.sin(np.deg2rad(theta))
     up = q["up"]
@@ -763,8 +842,17 @@ def forward_state_leg(h_obs_km, h_p_km, theta_deg, panels=LEG_PANELS, edges_km=N
     theta_emit = np.full(shape, np.nan)
     s = np.zeros(shape)
     optical = np.zeros(shape)
+    tau = np.full(shape, np.nan) if profile is not None else None
     ok = np.ones(shape, dtype=bool)
     branch = np.zeros(shape, dtype=np.int8)
+
+    def integrate(h, rise, impact, margin, upr, N):
+        _, length, group = _leg_quadrature_split(
+            h, rise, impact, margin, upr, N, panels, True, edges_km=edges_km, quad=quad,
+            f_phase=f_phase, f_group=f_group)
+        depth = (None if profile is None else
+                 _leg_optical_depth(h, rise, impact, margin, N, f_phase, profile))
+        return length, group, depth
 
     iu = np.flatnonzero(direct)
     if iu.size:
@@ -772,10 +860,11 @@ def forward_state_leg(h_obs_km, h_p_km, theta_deg, panels=LEG_PANELS, edges_km=N
         # margin = u_obs - p in the stable form (never a difference of two Earth-sized
         # numbers): 2 u sin^2((theta - 90)/2), as in the M5 inverse.
         margin = 2.0 * q["u_obs"][iu] * np.sin(0.5 * np.deg2rad(theta[iu] - 90.0)) ** 2
-        _, s[iu], optical[iu] = _leg_quadrature_split(
-            q["h_obs"][iu], rise, p[iu], margin, q["upr_obs"][iu], q["N_obs"][iu],
-            panels, True, edges_km=edges_km, quad=quad)
-        delta = margin + _u_rise(q["h_obs"][iu], rise, q["N_obs"][iu])
+        s[iu], optical[iu], depth = integrate(
+            q["h_obs"][iu], rise, p[iu], margin, q["upr_obs"][iu], q["N_obs"][iu])
+        if tau is not None:
+            tau[iu] = depth
+        delta = margin + _u_rise(q["h_obs"][iu], rise, q["N_obs"][iu], f_phase)
         theta_emit[iu] = np.rad2deg(np.arctan2(
             p[iu], np.sqrt(np.maximum(delta * (2.0 * p[iu] + delta), 0.0))))
         branch[iu] = 1
@@ -787,14 +876,16 @@ def forward_state_leg(h_obs_km, h_p_km, theta_deg, panels=LEG_PANELS, edges_km=N
         # stable difference of u: margin_p = margin_obs - Delta u(h_p -> h_obs).  Writing
         # u_p - p directly costs 10.8 m on the near-tangent below-detector rays.
         margin_obs = 2.0 * q["u_obs"][idn] * np.sin(0.5 * np.deg2rad(theta[idn] - 90.0)) ** 2
-        margin = margin_obs - _u_rise(q["h_p"][idn], rise, q["N_p"][idn])
+        margin = margin_obs - _u_rise(q["h_p"][idn], rise, q["N_p"][idn], f_phase)
         reach = margin >= -MARGIN_TOL_M
         ok[idn] = reach
         sub = idn[reach]
         if sub.size:
-            _, s[sub], optical[sub] = _leg_quadrature_split(
+            s[sub], optical[sub], depth = integrate(
                 q["h_p"][sub], rise[reach], p[sub], margin[reach], q["upr_p"][sub],
-                q["N_p"][sub], panels, True, edges_km=edges_km, quad=quad)
+                q["N_p"][sub])
+            if tau is not None:
+                tau[sub] = depth
             delta = np.maximum(margin[reach], 0.0)
             radial = np.sqrt(np.maximum(delta * (2.0 * p[sub] + delta), 0.0))
             theta_emit[sub] = np.rad2deg(np.arctan2(p[sub], -radial))
@@ -802,17 +893,25 @@ def forward_state_leg(h_obs_km, h_p_km, theta_deg, panels=LEG_PANELS, edges_km=N
 
     it = np.flatnonzero(turned)
     if it.size:
-        u_ground, _ = _u_and_uprime(np.full(it.size, float(H_GROUND_KM)))
+        u_ground, _ = _u_and_uprime(H_GROUND_KM, f_phase)
         reach = p[it] >= u_ground - MARGIN_TOL_M
         ok[it] = reach
         sub = it[reach]
         if sub.size:
-            depth = _depth_from_p(q["h_obs"][sub], p[sub])
-            _, te_t, s_t, L_t, _ = _turned_legs(q, sub, depth, True)
-            theta_emit[sub], s[sub], optical[sub] = te_t, s_t, L_t
+            depth = _depth_from_p(q["h_obs"][sub], p[sub], f_phase=f_phase)
+            h, impact, upr, N, rise_up = _turn_geometry(q, sub, depth, f_phase)
+            margin = np.zeros_like(impact)
+            s_dn, group_dn, tau_dn = integrate(h, 1000.0 * depth, impact, margin, upr, N)
+            s_up, group_up, tau_up = integrate(h, rise_up, impact, margin, upr, N)
+            s[sub], optical[sub] = s_dn + s_up, group_dn + group_up
+            if tau is not None:
+                tau[sub] = tau_dn + tau_up
+            delta = _u_rise(h, rise_up, N, f_phase)
+            radial = np.sqrt(np.maximum(delta * (2.0 * impact + delta), 0.0))
+            theta_emit[sub] = np.rad2deg(np.arctan2(impact, radial))
             branch[sub] = 2
 
-    return theta, theta_emit, s, optical, ok, branch
+    return theta, theta_emit, s, optical, ok, branch, tau
 
 
 def theta_from_invariant(h_obs_km, p_m):

@@ -1,0 +1,3 @@
+sample,rays,paired_crossings,ambiguous,crossing_disagreements,aperture_disagreements,reference_inside,recorded_vs_reference_aperture_disagreements,group_over_3cm,max_impact_error_m,max_group_error_m,max_direction_error_urad,max_plane_residual_m,max_reference_vs_recorded_m,max_straight_impact_error_m,straight_aperture_disagreements
+all,6229,6229,0,0,0,6229,0,0,2.7622551027114765e-06,2.7628295811155112e-06,5.978758210586404e-08,2.7616842823985355e-06,3.55096817556692e-05,0.005775868997283729,3
+inward,6229,6229,0,0,0,6229,0,0,2.7622551027114765e-06,2.7628295811155112e-06,5.978758210586404e-08,2.7616842823985355e-06,3.55096817556692e-05,0.005775868997283729,3

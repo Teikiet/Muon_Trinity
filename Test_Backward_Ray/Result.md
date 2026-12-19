@@ -3061,9 +3061,9 @@ Settled:
    table it would replace; the inversion's case is memory, no build, no refusal classes, no grid
    floor and tolerance-driven accuracy — **not speed**.
 
-Not settled (each with its owner):
+Open at the end of M5b:
 
-* τ and the group index with extinction on — **M5f** (decision 3);
+* τ and the group index with extinction on are evaluated separately in **M5f** below.
 * the **downward branch** is now measured in the map figure (14 696 below-detector photons, sight
   zenith to 144.88 deg): 0 refusals, table `|dE|` ≤ 0.53 mm and inversion `|ds|` ≤ 0.050 mm, at
   0.004 s median per dedicated build.  What is *not* exercised is the adaptive (`scipy.integrate.quad`)
@@ -3074,4 +3074,275 @@ Not settled (each with its owner):
   more nodes nor knot-aligned panels reach 3 cm cheaply, and a graded grid in `t` is the
   candidate (**proposed, not measured**).
 
+## M5f — extinction and group optical path
+
+The validation replays the 105,000 canonical photon geometries at 400 nm with the
+primary atmosphere and the CHASM MODTRAN extinction table. Dispersion gives
+`f_phase = 1` and `f_group = 1.0825` at this wavelength, so the M5b trajectories
+also serve as the geometry control. The phase index determines bending. The
+group index weights the 256-node timing integral. The 64-node extinction rule
+integrates geometric distance separately in each 1 km extinction slab, where
+the extinction coefficient is constant, and the atmosphere is transparent above
+the table's last height at 50 km.
+
+`scripts/m5f_extinction.py` compares the lookup with radial quadrature in
+`sqrt(r − r_turn)`, with boundaries at both extinction slabs and spline knots.
+The script spot-checks that reference with Cartesian `ExactTracer` and evaluates
+the two pieces of each returning ray separately at the reference perigee. It
+reports counts for the full record, the M5b plotting plane, and each ray branch.
+The gates are 1% relative optical-depth error and 3 cm absolute group
+optical-path error. The validation job is reproducible with
+`sbatch Test_Backward_Ray/slurm/m5f_extinction.sbatch` from the repository root.
+The per-photon NPZ stores `prediction` and `reference` in column order
+`(s_m, L_group_m, tau)`.
+
+**CHPC result, 2026-12-19.** Job `33342446` ran on `kp259`. Every ray
+passed both gates, with zero refusals. The branch counts classify actual
+trajectories, so the 5,001 perigee paths include one ray from the base sample.
+
+| Sample | Photons | τ failures | Worst relative τ error | Group-path failures | Worst group-path error |
+|---|---:|---:|---:|---:|---:|
+| Full record | 105,000 | 0 | 3.96e-7 | 0 | 15.44 mm |
+| M5b plotting plane | 103,499 | 0 | 3.96e-7 | 0 | 15.44 mm |
+| Direct above the observer | 83,825 | 0 | 5.85e-9 | 0 | 1.636 mm |
+| Returning through a perigee | 5,001 | 0 | 3.96e-7 | 0 | 15.44 mm |
+| Downward to the source | 16,174 | 0 | 1.29e-8 | 0 | 0.0113 mm |
+
+All 5,001 returning rays also passed when the two pieces were evaluated
+separately and summed. The largest sum residuals were 8.26 mm in group path
+and `1.79e-7` relative in τ. On 41 Cartesian RK spot checks, the independent
+radial reference agreed within 0.0492 mm in group path and `5.82e-6` relative
+in τ. The largest physical group-versus-phase path difference on the full
+record was 9.27 m, or about 30.9 ns.
+
+Sources are `results/M5f_extinction.csv` and the CHPC scratch files
+`log/tbr_m5f_33342446.out` and `tbr/M5f_extinction_33342446_batch.npz`.
+The same job finished with 152 tests passed and 5 skipped.
+
+## M5e — telescope-plane impact replay
+
+The calculation starts at the photon emission point with its propagation
+direction. The telescope plane is specified by its center and normal in
+Earth-centered coordinates. Regularized M5 quadrature follows the ray in
+its propagation plane. It finds the first forward telescope intersection
+before the ground or atmosphere top, then reports the impact, direction,
+geometric path, and group optical path. The crossing search uses the
+conserved phase-index invariant and includes both legs of a returning ray.
+An analytic curvature bound certifies monotonic signed distance to the
+plane. Cases outside that bound receive an explicit ambiguous status for
+the general tracer.
+
+The reference integrates the Cartesian ray equations with DOP853 and a
+plane event. Both calculations use the primary spline atmosphere. The
+15 m disk classification compares the full impact against the recorded
+center on the same plane. The pre-existing group optical-path limit is
+3 cm. Impact errors and coverage are reported alongside the aperture
+comparison.
+
+### Shifted-plane control
+
+On CHPC `kp363`, Slurm steps `33341378.4` and `33341378.9` tested 768 photon geometries, 256
+each on the inward, turning, and outward branches. The control planes were
+tilted 25° and moved 100 m forward or backward along the arrival direction.
+Their disks were centered to put the intended crossing 1 cm inside or
+outside the aperture. The reference confirmed 384 inside and 384 outside.
+
+| Quantity | M5e versus Cartesian reference |
+|---|---:|
+| Crossing disagreements | 0 / 768 |
+| Aperture disagreements | 0 / 768 |
+| Worst impact difference | 0.149 mm |
+| Worst group optical-path difference | 0.0217 mm |
+| Worst direction difference | 0.00284 µrad |
+
+Orthogonally projecting the sphere endpoint onto these deliberately
+shifted telescope planes misclassified 384 rays. The maximum separation
+between the sphere endpoint and the curved-ray plane crossing was
+100.0001 m. Straight propagation from emission misclassified 355 rays.
+The results are in `results/M5e_control.csv`. The per-ray archive is
+`$SCRATCH/tbr/M5e_control_33341378.npz`.
+
+### Recorded shower replay
+
+The existing `CHER_DUMP_RAYS` diagnostic recorded each accepted photon's
+emission position, direction, wavelength, and telescope center and normal.
+The capture used the installed CORSIKA 8 executable in exact curved-plane
+mode with an 88° zenith, 270° azimuth, 2,944 m observation level, and the
+15 m dish from the M4d run. Dispersion was enabled and the comparison uses
+each ray's own wavelength. The recorder writes accepted bunches, so this
+sample measures replay agreement for those bunches. The shifted-plane
+control above exercises both sides of the aperture boundary.
+
+The pilot capture, CHPC job `33342718` on `kp312`, used bunch size 100 and
+wrote 321 paired hit and emission records. All 321 had matching crossing
+and aperture decisions. The worst M5e difference was 2.59 µm in both
+impact and group path. The Cartesian reference and the CORSIKA recorded
+impacts differed by up to 37.5 µm. The summary is
+`results/M5e_shower_pilot.csv`.
+
+Two archived CORSIKA cases from `testCherenkovImpactController.cpp`,
+`kProdRays` rows 676 and 677, extended this check to geometric paths of
+120.65 km and 117.23 km. On `kp363`, the M5e impacts agreed with the
+same-atmosphere Cartesian reference to 0.59 µm and 1.69 µm, respectively.
+
+The full capture used bunch size 5. CORSIKA completed in 581.2 s and wrote
+6,229 accepted bunches. CHPC replay step `33341378.10` on `kp363` found
+zero crossing disagreements, zero aperture disagreements, zero ambiguous
+rays, and zero group-path failures. The worst impact and group-path
+differences were both 2.77 µm. The largest difference between the Cartesian
+reference and the recorded CORSIKA impact was 35.5 µm. The straight-ray
+calculation placed three of these recorded hits outside the disk.
+
+The capture wrapper returned 127 after I edited it while it was running.
+The post-capture shell command overwrote the text log. The CORSIKA completion
+summary in `hits/summary.yaml` and CHPC audit step `33341378.11` verify
+completion and confirm each emission row matches the corresponding recorded
+position and wavelength in the hit CSV.
+
+The summary is `results/M5e_shower.csv`. The full capture is in
+`$SCRATCH/tbr/m5e_capture_33341378_2/` and the per-ray replay in
+`$SCRATCH/tbr/M5e_shower_33341378.npz`. Run the capture with
+`sbatch Test_Backward_Ray/slurm/m5e_capture.sbatch` from the repo root.
+Submit the replay on CHPC with `slurm/m5e_replay.sbatch` and the
+`--capture`, `--output`, and `--summary` paths. The regression suite
+on `kp363` finished with 155 tests passed and 5 skipped.
+
+## Fixed CORSIKA 8 telescope geometry benchmark
+
+`tbr/geometry.py` reproduces the telescope center, basis, forward
+straight-plane crossing, and circular aperture used by
+`muon_cherenkov_3d.cpp` and `Cherenkov.inl`. The angular defaults inherit
+the shower's pointing. The telescope Z offset is measured from the
+observation level. Given a selected correction track, the center moves to
+the track's forward intersection with the original plane. The aperture
+accepts points on the rim. The C8 curved precheck and outward-ray cut are
+recorded independently of the M5 and Cartesian crossing results.
+
+`scripts/c8_telescope_benchmark.py` samples a single fixed disk and
+randomizes launch range, wavelength, and direction within a cone around
+the pointing axis. It traces backwards from targets in the two aperture
+edge bands, inside the disk, and outside the disk. The fifth class points
+away from the plane. This deliberately balanced record tests decisions
+near the aperture and includes reference no-crossings. Each method receives
+the same world-coordinate emission states and plane. The reference and M5
+use the primary spline over the selected sea-level to 100 km test domain,
+with dispersion enabled for the random 300–900 nm wavelength band.
+
+In the first seed 517 run, two outside-aperture rays generated invalid M5
+paths near a turning point. At the closest Gauss nodes, subtracting two
+refractivity values could overwhelm the tiny radial rise and collapse
+the quadrature denominator. Using the midpoint derivative at submillimetre
+rises recovered the two reference impacts to 0.04 µm and 0.34 µm and added
+a regression for both rays.
+
+On CHPC `kp363`, step `33341378.16` reran the full benchmark and a
+second, offset and re-centered telescope at 90° zenith and 35° azimuth.
+Both disks had a 15 m radius. The nominal setup used the 2,944 m observation
+level and 88°/270° pointing from the earlier shower replay.
+
+| Random record | Rays | Plane crossings | Aperture hits | M5 crossing / aperture disagreements | Worst M5 impact error | Worst M5 group-path error |
+|---|---:|---:|---:|---:|---:|---:|
+| Nominal, seed 517 | 5,000 | 4,000 | 2,000 | 0 / 0 | 0.169 mm | 0.106 mm |
+| Offset and re-centered, seed 518 | 1,000 | 800 | 400 | 0 / 0 | 0.0863 mm | 0.0278 mm |
+
+The C8 pre-cuts rejected none of the reference hits in these samples.
+Straight projection alone disagreed with the curved reference aperture
+decision on 1,287 nominal rays and 249 offset rays. The randomized
+near-rim cases make these counts a benchmark stress test.
+
+Summaries are `results/C8_telescope_random.csv` and
+`results/C8_telescope_offset.csv`. The shared per-photon inputs and
+reference results are in the CHPC scratch archives
+`tbr/C8_telescope_random_517.npz` and `tbr/C8_telescope_offset_518.npz`.
+The regression suite on the same node finished with 161 tests passed and
+5 skipped.
+
+### M4 replay on the fixed C8 telescope records
+
+`scripts/m4_telescope_replay.py` tests the same M4 table configuration as
+the M5b comparison. The observer sphere is at the C8 observation level
+of 2,944 m for both records. Each photon gets a table built at its exact
+emission height and wavelength with 500 angular nodes per piece.
+The upper direct and grazing pieces use `BackwardTable`. The lower
+direct piece uses the Numba build of the legacy `DownwardTable`.
+This isolates angular interpolation and gives M4 the exact height as a
+stored node.
+
+The impact parameter comes from the photon launch state. The adapter
+rotates that state's propagation frame by the table's central angle and
+reconstructs the observer-sphere position and direction. It chooses the
+closest predicted sphere crossing by the absolute straight continuation
+estimate, then uses the Cartesian tracer from that predicted state to
+the telescope plane. The continuation is signed and uses the photon's
+group index. An unavailable sphere or a below-observer ray emitted
+toward its perigee is a coverage gap. The replay uses the same frozen
+Cartesian reference and M5 predictions.
+
+CHPC step `33341378.18` on `kp363` tested all 6,000 photons. M4
+returned a plane impact for 4,652 of the reference's 4,800 crossings.
+Both methods agreed on all 1,200 non-crossings.
+
+| Record | Photons | M4 unserved crossings | M4 aperture disagreements on answered rays | M4 group-path errors over 3 cm | Worst M4 impact | Worst M4 group-path error |
+|---|---:|---:|---:|---:|---:|---:|
+| Nominal, seed 517 | 5,000 | 120 | 84 | 94 | 0.490 m | 8.57 cm |
+| Offset, seed 518 | 1,000 | 28 | 5 | 16 | 0.409 m | 10.32 cm |
+
+Of the 148 unserved crossings, 58 cannot intersect the observation sphere
+in the forward direction and 90 start below it while heading inward. Those include 62
+reference aperture hits. The 89 incorrect aperture decisions on answered
+rays comprise 48 false hits and 41 false misses, all near the aperture
+rim. All 89 and all 110 group-path failures came from the direct M4 piece.
+The 67 grazing and 1,609 downward-piece answers matched every aperture
+decision in these samples. The longest signed continuation in magnitude
+was 18.06 km. The largest residual from the landed point to the plane was
+`1.68e-11 m`. M5 answered all 4,800 reference crossings and matched every
+crossing and aperture decision, with a maximum impact error of 0.169 mm.
+
+The frozen records cover **11.45 m–63.21 km** in emission altitude and
+**80.06°–97.79°** in plane arrival zenith, measured for the reversed
+photon direction relative to the local outward vertical. The reverse
+emission zenith spans **77.68°–101.55°**. These are random ranges around
+the two selected telescope pointings. The older M4 sphere controls used a
+separate 0°–92° zenith grid and ten tabulated source heights between
+3.5 and 119.9 km.
+
+Source: `results/M4_telescope_replay.csv` and
+`$SCRATCH/tbr/m4_telescope_replay/`. Slurm step `33341378.20` audited
+the frozen row IDs and the branch breakdown. The CHPC regression suite
+finished with 164 tests passed and 5 skipped.
+
+## Detector-plane scan for M4 / M5 routing
+
+The scan rotates the C8 telescope plane to each of 202 nominal sight
+zeniths from 0° to 100°. The full grid uses 1° increments. The horizon
+grid uses 0.1° from 85° to 96° and adds 89.95° and 90.05°.
+The 42 production heights run from 25 m to 119.9 km and include off-node
+queries, M4 stored heights, and extra samples around the observation
+sphere. Each view uses a 15 m disk at 2,944 m, three wavelengths
+(400, 550, and 700 nm), and transverse offsets of 0, +14.99, and −15.01 m
+along telescope Y. The sampled ray direction at the plane is along the
+pointing axis. An atmosphere-limited view can have no crossing or two
+distinct crossings at a production height.
+
+The reference traces in Cartesian coordinates with DOP853 and locates
+the production heights on each monotone radial leg. It integrates
+optical depth by multiplying the length inside each extinction slab by
+that slab's coefficient. The M4 path uses one shared 500-node table per
+wavelength, the historical stored height grids, and signed continuation
+from the predicted sphere state. M5 integrates group path and optical
+depth through its own detector-plane impact. A smoke run exposed a
+loss of radial margin precision just before the M5 turn at 90°.
+Anchoring the inward margin at perigee stabilized that calculation and
+was checked on a ray from 119.9 km at the lower edge of the aperture.
+
+The eligibility test uses every reachable ray in a cell. It requires
+matching the reference aperture decision and limits of 1 cm impact,
+0.01° direction, 0.1 ns group arrival time, and 1% relative optical
+depth. The absorption-probability map shows the absolute error in
+`1 − exp(−τ)` in percentage points. Travel-path errors are diagnostic.
+Timing uses the median of two warmed scalar CPU measurements per ray
+and excludes construction. The routing map requires the entire M4
+detector-plane calculation to be faster on every paired sample.
+Only these sampled angles, heights, wavelengths, and aperture offsets
+are qualified by the map.
 

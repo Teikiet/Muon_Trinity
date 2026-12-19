@@ -1,5 +1,29 @@
 # Trinity_CORSIKA8_Handoff.md — session handoff: M5, the forward inversion
 
+**Fixed C8 telescope benchmark.** `scripts/c8_telescope_benchmark.py`
+generates a shared random record on a configured telescope plane,
+including near-rim hits and misses and rays that never cross the plane.
+CHPC testing found zero M5 crossing or aperture disagreements in 5,000
+nominal and 1,000 re-centered cases after stabilizing submillimetre radial
+increments near a turn. The M4 replay on the same rays used 500 angular
+nodes with exact emission heights and signed continuation from the
+observer sphere. It left 148 crossings unserved and misclassified 89
+aperture decisions. The test covered plane arrival zeniths 80.06°–97.79°
+and emission altitudes 11.45 m–63.21 km. See `Result.md` for the saved
+records and branch details.
+
+**M5e update (2026-12-19).** The standalone crossing calculation passed
+replay on all 6,229 recorded CORSIKA bunches and 768 shifted-plane controls
+on CHPC. The impact location agreed with the Cartesian reference to
+2.77 µm on captured shower rays and 0.149 mm on controls, with identical
+15 m aperture decisions. See `Result.md` §M5e for scope and artifacts.
+
+**M5f update (2026-12-19).** The extinction and group-timing validation passed
+on all 105,000 canonical geometries at 400 nm, including the sum check on all
+5,001 returning trajectories. Worst relative optical-depth error was 3.96e-7.
+Worst group optical-path error was 15.44 mm. CHPC job `33342446` ran on
+`kp259`. See `Result.md` §M5f for the method and artifacts.
+
 Written 2026-12-17 by the assistant session that produced it, for the next AI session
 (and the human reviewer) to continue.  Companion documents, all in this directory:
 
@@ -45,10 +69,8 @@ withdrawn.
   **2 968 µs**.  The leg's 225.5 µs is a *batch* number; one photon per call it is **1 127 µs**.  So
   the table wins on reuse (1.4× batched, 7.3× per call) and loses when charged a build; against the
   compiled C++ table (0.449 µs/photon) everything here is 345-55 000× away.
-* **What is *not* done.**  No compiled port (deferred, decision Q4), no extinction-on τ/L_opt
-  validation (**M5f**), no telescope-plane / impact test (**M5e** — the arrival figures stop at the
-  detector sphere's tangent plane), the table predictor is untuned, and the leg's convergence fix (a
-  graded grid in `t`) is proposed but not measured.  **Q5 is open** (see §0b).
+* **Open work.** The table predictor and the proposed graded grid in `t` remain open.
+  Decision Q4 defers the compiled port. **Q5 is open** (see §0b).
 * **The one relationship to remember.**  `δs ≈ δpos ≈ s·δθ`.  Everything about
   tolerances follows from it; see §4 and §5.
 * **Do not** run bare `python`/`python3` for scripts: `/usr/bin/python3` is 3.6.8 with
@@ -231,8 +253,8 @@ sight zenith.
 | M5a photon record · **M5b head-to-head** | **done except Q5** (§0b, §0c) |
 | M5c compiled inversion | **deferred** (decision Q4).  Its accuracy condition reads *met at 256 nodes*; its cost gate is the C++ 0.449 µs/photon |
 | M5d predictor independence | **not applicable** to the production shape — no root find, no bracket |
-| M5e shower-level / telescope plane | **not started** — the arrival figures stop at the detector sphere's tangent plane |
-| M5f extinction / τ | **not started** — every record used here has `use_extinction = False` |
+| M5e shower-level / telescope plane | **passed standalone replay** — see `Result.md` §M5e |
+| M5f extinction / τ | **passed at 400 nm** — see `Result.md` §M5f |
 
 Deliverables produced this session (all inside this directory unless noted):
 
@@ -755,8 +777,8 @@ it carries the p_drift / radius diagnostics (section 0c).
 | id | task | acceptance |
 |---|---|---|
 | **task #1** | **DONE 2026-12-19** - per-photon gate accounting on the canonical record, as a repo script | scripts/m5b_gate.py + results/M5b_gate.csv; numbers in section 0c |
-| **M5f** | extinction on: tau to 1 %, the group optical path, the perigee sum rule | tau ratio within 0.99-1.01 at every photon, and the group index (not the phase index) used for timing |
-| **M5e** | shower-level integration: the impact point / telescope-plane crossing | defined against the detector-plane geometry; the arrival figures currently stop at the sphere tangent plane |
+| **M5f** | **DONE 2026-12-19** — extinction, group timing, and the perigee sum | 0 failures on 105,000 rays at 400 nm. See `Result.md` §M5f. |
+| **M5e** | **DONE 2026-12-19** — standalone impact and aperture replay | 0 disagreements on 6,229 captured bunches and 768 shifted-plane controls. See `Result.md` §M5e. |
 | **M5c** | compiled inversion port - only if the accuracy case closes | same accuracy on the same photons, measured against the C++ 0.449 us/photon, not the Python 170 us |
 | **leg fix** | a graded grid in t for the far grazing tail | the 86 L_opt failures at 128 nodes (all beyond 200 km) cleared below 256 nodes |
 | **Q5** | decide the binding reading | one reading recorded in Plan.md, both costs in section 0c |
