@@ -2737,142 +2737,92 @@ chosen before this stage and are not a search for a passing setting: 256 is simp
 doubling after 128, and it is the first one that clears the tail.)*
 
 
-### The map figure — `plot/m5b_inversion_vs_table.png`
+### The six figures (`plot/m5b_*.png`)
 
-`scripts/m5b_table_map.py` (Slurm: `slurm/m5b_table_map.sbatch`, `M5B_MAP_ALL=1`) runs the **whole
-record**: **98 499 photons**, every photon in the plotted plane (`h_p` 1.6-119.9 km,
-`x_p` 1-2000 km, sight zenith 0.50-144.88 deg) — 83 803 above the detector and 14 696 below it.
-Each photon gets a **dedicated table built at its own `(theta, h_obs, h_p)`** (`n_p = 500`; build
-excluded from the per-photon cost), and the forward inversion runs on the same photons (leg at
-24 / 64 / 128 / 256 nodes, plus the inverse).  **0 of 98 499 were refused.**
+Each quantity gets its own figure - one 3-panel row `[forward inversion | curve table | which wins]`
+per quantity - drawn by the **notebook's own error-map code** (`scripts/m5b_plot_map.py` finds the
+error-map cell, executes its definitions and calls `make_comparison_row`).  The 30 x 25 log bins, the
+sigma = 0.9 normalised Gaussian smoothing, the log-space upsampling with a 60-level `contourf`, the
+grey / black / hatched coverage bins with their legend, the labelled straight-chord sight-zenith
+guide lines, the ground and top arcs, the detector marker and the decade-ticked colour bar are the
+notebook's, not a re-implementation; only the wording is patched.
 
-Both branches are covered: `h_p >= h_obs` uses `BackwardTable` (values from the numba kernel),
-`h_p < h_obs` uses **`DownwardTable`** with `quadrature_mode="legacy"` (the fast regularised
-panels, not `scipy.integrate.quad`), with `theta_max_deg` above the record's largest sight zenith.
+| figure | quantity | unit | photons compared | leg better on | median leg / table | max leg / table |
+|---|---|---|---|---|---|---|
+| `m5b_direction.png` | arrival zenith from each method's own direction output | urad | 84 572 | 18.7 % | 5.0e-10 / 9.9e-10 | 9.0e-6 / **44.1** |
+| `m5b_position.png` | arrival position across the detector plane, `\|ds\| * sin(theta_obs)` | m | 98 072 | 94.2 % | 9.5e-11 / 2.0e-5 | **0.0154** / **0.736** |
+| `m5b_timing.png` | arrival time, `\|dL_opt\| / c` | ns | 98 852 | 83.9 % | 7.9e-9 / 7.0e-5 | **0.0513** / **2.45** |
+| `m5b_path.png` | geometric path `\|ds\|` | m | 98 072 | 94.2 % | 2.2e-10 / 2.2e-5 | 0.0154 / 0.736 |
+| `m5b_optical_path.png` | optical path `\|dL_opt\|` | m | 98 852 | 83.9 % | 2.4e-9 / 2.1e-5 | 0.0154 / 0.736 |
+| `m5b_lookup_steady.png` | lookup cost with the table **reused** (steady state) | us | 103 499 | **0.0 %** | 225.5 / **154.8** | — |
 
-`scripts/m5b_plot_map.py` draws the figure **with the notebook's own code**: it finds the error-map
-cell, executes its definitions and calls `make_comparison_row`.  The 30 x 25 log bins, the
-sigma = 0.9 normalised Gaussian smoothing, the log-space upsampling with a 60-level `contourf`,
-the grey / black / hatched coverage bins with their legend, the **labelled straight-chord
-sight-zenith guide lines**, the ground and top arcs, the detector marker, the decade-ticked shared
-colour bar with its tolerance bar and the magenta tolerance contour are the notebook's, not a
-re-implementation.  Only the wording is patched ("Forward lookup" -> "Forward inversion (leg)",
-"Straight chord" -> "Curved-ray table", "Which is better?" -> "Which wins?", and the ratio colour
-bar's label).
+The rows are on identical photons, so the ratio needs no common-sample logic; the "photons compared"
+column is the count where both panels are finite and positive (the direction row loses the photons
+whose table direction is exactly zero).  **The statistics are computed on the raw values**, never on
+the floored ones - with a floor per panel the floored comparison would be decided by the floors
+themselves.  The leg wins the median on every accuracy row and the table wins every photon on cost;
+the leg's *worst* case is better on every quantity, by 29-48x.
 
-**The reference, named once.**  Every error in this section — and in the arrival-state figure below —
-is measured against the same reference, and it is neither method under test: `ExactTracer`, the
-Cartesian RK4 with step doubling that produced the photon record (`random_photons_exact.npz`, primary
-model, extinction off, 6.43 ms/photon, 47 steps / 20 rejected per photon).  The tracer is itself
-validated against an independent C++ Dormand–Prince 5 integrator (`ref/dp5_ref.cpp`: 20 rays, worst
-5.7e-4 m / 1.1e-3 ns at 30°, M2), and the record carries its own health check (reciprocity ≤ 1.9e-4 m,
-landing radius ≤ 4.9e-5 m, `p` drift 6.5e-10 relative).  Two consequences worth stating: the
-reference's own floor is ~5e-5 m, so the 256-node leg's 1.65 mm still has 34× headroom; and the
-record's direction field is `acos(u · r̂)` from the *integrated* direction vector rather than from the
-invariant, so the direction rows compare two genuinely different computations.
+The direction row is the one where the table is often comparable: its interpolated direction is at
+round-off level for most photons that are not exactly zero (median 9.9e-10 urad against the leg's
+5.0e-10), and only a tail reaches the 44 urad maximum - which is why the win fraction is 18.7 % while
+the maximum differs by four orders of magnitude.
 
-Five 3-panel rows, tolerances in brackets: geometric path `|ds|` (1 cm), optical path `|dL_opt|`
-at leg 128 and at leg 256 (3 cm = 0.1 ns), **direction** (1 urad) and **position** (1 cm — *not a
-gate*: Q2 dropped the position gate because the production shape takes the emission position as an
-input; the row is kept as a diagnostic, and its two panels are not the same quantity).
+Three presentation choices changed with this set:
 
-| row | inversion 50/95/max | curve table 50/95/max | inversion better on |
-|---|---|---|---|
-| geometric path `\|ds\|` [m] | 1.9e-5 / 1.2e-4 / 0.046 | 3.8e-5 / 5.4e-3 / 0.736 | 70 414/98 499 = 71.5 % |
-| optical `\|dL_opt\|`, leg 128 [m] | 1.9e-5 / 1.2e-4 / 0.046 | 3.8e-5 / 5.4e-3 / 0.736 | 70 278/98 499 = 71.3 % |
-| optical `\|dL_opt\|`, leg 256 [m] | 1.8e-5 / 4.5e-5 / **1.7e-3** | " | 72 540/98 499 = 73.6 % |
-| direction [urad] | 5.5e-6 / 7.9e-5 / 2.2e-3 | 0 / 0.82 / **43.3** | 18 518/18 518 = 100 % of the photons where the table is non-zero |
-| position [m] | 2.3e-7 / 5.8e-6 / 5.4e-5 | 2.1e-4 / 0.075 / **281** | 98 108/98 498 = 99.6 % |
+* **Each panel has its own colour scale.**  The notebook's `make_comparison_row` builds ONE log norm
+  and shares it between the two map panels; on this data the leg's low-error half of the plane is
+  ~1e4 below the table's worst case (measured: 377 of 660 occupied bins sat below the shared floor),
+  so the shared scale squeezed it into the bottom decade and the clamped bins rendered as one flat
+  plateau whose edge follows the bin grid - a carpet of tiles that reads as an artifact rather than
+  as a result.  `scripts/m5b_plot_map.py` therefore assembles the row from the notebook's own
+  primitives (`bin_stats`, `reachable_bin_mask`, `gaussian_smooth_log`, `_draw_map`, `decorate_axes`,
+  `_make_log_colorbar`) with a norm and a colour bar per panel; nothing is re-implemented.
+* **The plotting floor is explicit and per panel** (`panel max * 1e-6`, stated in each bar's label).
+  It exists only to keep the smoothed log map free of the denormals `contourf` rejects, and the
+  printed statistics use the **raw** values, never the floored ones.
+* **No tolerance marker or contour**: the notebook's black bar line, its `tol = X` label and the
+  magenta contour are all switched off, so the bars span the data.
+* **Bigger type**: panel titles 11 pt (wrapped at 56 characters) and in-panel notes 9 pt (wrapped at
+  44), which the one-row-per-figure layout makes possible.
 
-Costs on this run: table build **0.037 s median** (p95 0.138; 0.050 s above the detector, 0.004 s
-below), lookup 217 us; leg 18.8 / 53.4 / 103.2 / 204.9 us at 24 / 64 / 128 / 256 nodes.  The whole
-98 499-photon run took **444.5 s**, of which 364.7 s was the per-photon table builds — with the
-numba kernel.  The same work in pure Python would be ~10^5 x longer: the Python build is 10-25 s
-per table against the kernel's 0.037 s, i.e. 1366x (measured in-process: 11.70 s -> 0.009 s at
-`n_p=500, n_h=2`).
+The leg is the **256-node** setting throughout - the only one that passes the `L_opt` gate - so every
+figure compares the usable configuration rather than the M5 default.
 
-Reading: the two path-length rows reproduce the trade already measured — the inversion wins the
-bulk, the table wins the far tail, and at 256 nodes the inversion's worst case (1.65 mm) beats the
-table's (735.9 mm) by 447x, and by 495 to 0 on the per-photon count (*Per-photon gate accounting*
-below).  The two new rows are lopsided, and that is the point: the table's
-**direction** is analytic from `p`, so it is bit-exactly zero on 80 000 of the 98 499 photons — but
-where its Phi interpolation error shows, the residual reaches 43 urad, and its **position**
-reconstruction reaches 281 m (0.075 m at the 95th), both at near-vertical rays.  The inversion's
-direction is 2.2e-3 urad worst and its position-equivalent 5.4e-5 m.
+**The reference, named once.**  Every error is measured against the same reference, and it is neither
+method under test: the photon record, whose state comes from the tracer
+(`random_photons_numba_with_returns.npz`, `trace_backend="numba"`, 105 000 photons = 100 000 base +
+5 000 *returning*, primary model, extinction off).  That numba backend agrees with the M2-validated
+Python `ExactTracer` on the 100 000 shared photons to **0.16 mm** in path length and **2.2e-6 urad**
+in direction - three orders below the smallest error quoted here - so it is a sound reference; unlike
+the exact record it does not carry the `p_drift` / landing-radius diagnostics.
 
-On the **below-detector branch alone** (14 696 photons) both methods are sub-millimetre and the
-inversion is ahead: the table's `|dE|` is 5.5e-5 / 3.5e-4 / 5.3e-4 m against the inversion's
-`|ds|` 1.7e-5 / 3.6e-5 / 5.0e-5 m.
+**Record and coverage.**  105 000 photons, **103 499** inside the plotted plane (`h_p` 1.6-119.9 km,
+`x_p` 1-2000 km): 88 803 above the detector and 14 696 below it, sight zenith 0.50-144.88 deg,
+**0 refusals**.  Each photon gets a dedicated table at its own `(theta, h_obs, h_p)` (`n_p = 500`,
+`heights = [h_p]`, build timed and excluded from the per-photon cost), which is what
+`tbr/backward_table_numba.py` makes affordable (1366x measured).
 
-Three plotting conventions are recorded because the notebook's helpers needed them on this data.
-**The vertical axis is the Cartesian height** `z = r_p cos(phi) - R_E`, not the radial altitude
-`h_p`: that is the plane the notebook's own straight-chord guide lines are drawn in
-(`h_obs + s cos(theta)`), and plotting the photons at `h_p` instead left the cloud and the lines
-inconsistent by up to **116 km** at `x` = 1221 km (the grazing tail).  A handful of the most
-grazing photons have a Cartesian height below the 1 km floor of the plot and are not binned.
-Second, errors below `tol/1000` are drawn at that floor (the inversion's direction residuals are
-~1e-8 urad against a 1 urad tolerance, and the notebook's smoothed log map then contains denormals
-that `contourf` rejects with "upper_level must be larger than lower_level").  Third, the
-**position** row's two panels are not the same quantity — the inversion takes the emission position
-as an input (`s*dtheta_emit` is a direction diagnostic) while the table reconstructs it (`|dE|` is
-a real error) — and Q2 dropped the position gate, so that row's 1 cm contour is a reference and not
-a gate; the panel titles now carry the per-photon counts.  Fourth, the error floor makes the
-**ratio panel floor-dominated on that row** (188 of 627 bins read "lookup better") because 96 532 of
-the 98 498 inversion values are clamped at the floor and many bins then tie: the per-photon count
-(98 108 of 98 498, 99.6 %) is the evidence, not the ratio panel.
+**Plot geometry.**  The vertical axis is the **Cartesian** height `z = r_p cos(phi) - R_E`, the plane
+the notebook's own straight-chord guide lines are drawn in; plotting the photons at their radial
+altitude instead leaves the cloud and the lines inconsistent by up to 154 km at the grazing tail.
 
-**Why the direction and position rows are flat — and why that is not a plotting failure.**  The
-production shape never solves for the direction or the position, and both panels now say so in a box
-inside the axes.  Measured on the record: `theta_emit` comes from the conserved invariant
-`u sin(theta) = p`, evaluated as `atan2(p, sqrt(du (2p + du)))`, so it is **bit-identical at 24, 128
-and 256 nodes** (max difference 0.000e+00 urad) while `s` moves by **16.86 m** over the same ladder —
-the direction cannot show quadrature structure because no quadrature enters it.  It is not a
-tautology either: the input sight zenith differs from the exact emission-point zenith by **0.135 deg
-(median) and 10.45 deg (max)**, so the leg really does resolve a large direction change — to
-**2.2e-3 urad**, which is the spline-versus-tracer `u` residual rather than an integration error.
-The table's counterpart is *interpolated*: **exactly 0 on 79 981 of 98 499 photons**, up to
-**43.3 urad** where the Phi interpolation shows (p99 of the non-zero ones, 24.3 urad).  Position is
-then `s * dtheta <= 5.4e-5 m` against the table's reconstruction at 281 m.  On a shared five-decade
-colour scale the leg's two panels therefore sit at the floor **by construction**, which is why the
-first version of the figure read as a bug rather than as a result.
+**The forward question.**  Two of the six rows are the *arrival* state: the emission point is the
+input and the measured quantity is what the photon does at the detector.  The path error `ds` splits
+into `ds * sin(theta_obs)` (**across** the detector plane - the position figure) and
+`ds * cos(theta_obs)` (**along** the radius, which appears as the timing figure instead); and the
+arrival zenith itself is **arithmetic** from the photon's own direction,
+`sin(theta_obs) = p / u(h_obs)` (turned rays: `180 - arcsin`), so the direction figure's leg panel is
+the record's own round-trip rather than a quadrature error.  That is the content of reviewer
+decision Q1, and it is why the arrival direction has no cost attached to either method.
 
-### The arrival-state figure — the same photons, read forwards
-
-`plot/m5b_arrival_state.png` (`scripts/m5b_plot_map.py --arrival`) answers the question the
-emission-plane figure does not: **given the photon's emission state, how accurate is the state it
-arrives with at the detector?**  Same photons, same model, same 3-panel layout and the same
-emission-plane binning — only the measured quantity moves from the emission end to the detector end.
-
-| row | inversion 50 / 95 / max | curve table 50 / 95 / max | inversion better on |
-|---|---|---|---|
-| arrival position on the detector plane, leg 128 | 1.14e-5 / 1.22e-4 / **0.0459 m** | 2.86e-5 / 5.4e-3 / **0.736 m** | 70 414/98 499 = 71.5 % |
-| the same at leg 256 | 1.08e-5 / 4.19e-5 / **0.00165 m** | " | 72 461/98 499 = 73.6 % |
-| arrival path length, leg 128 | 1.89e-5 / 1.24e-4 / 0.0459 m | 3.82e-5 / 5.41e-3 / 0.736 m | 70 414/98 499 = 71.5 % |
-| arrival time, leg 128 | 6.31e-5 / 4.02e-4 / **0.153 ns** | 1.27e-4 / 0.0181 / **2.45 ns** | 70 278/98 499 = 71.3 % |
-| arrival time, leg 256 | 6.05e-5 / 1.49e-4 / **0.00549 ns** | " | 72 461/98 499 = 73.6 % |
-
-The first row is one line of geometry away from the path row: the path error `δs` splits into
-`δs·sin θ_obs` (**across** the detector plane — "did it land where the telescope is") and
-`δs·cos θ_obs` (**along** the radius, which is what the arrival-time row shows instead).  So it is
-not a copy of the path row: a near-vertical photon can carry a large `δs` and still land on the same
-spot, and the two differ by exactly that factor.  The medians sit on the plotting floor
-(1e-5 m / 1e-4 ns) — the 95th and max columns are the evidence.
-
-**The arrival direction is not a row, and that is the result.**  In the production shape the arrival
-zenith is arithmetic from the photon's own direction — `sin θ_obs = p / u(h_obs)`
-(`forward_inversion.theta_from_invariant`), with the turned branch resolved as `180 − arcsin`
-(14 697 of the 98 499 photons have `θ_obs > 90°`, so the branch matters) — hence it is
-**method-independent**: both methods get it for free, and its residual is the record's own
-round-trip, measured at **median 7.3e-6 µrad, max 5.9e-3 µrad**.  A two-panel row would imply a
-comparison that does not exist, so the number is printed by the script and recorded here instead.
-This is precisely what reviewer decision Q1 bought, and it is why the arrival direction has no cost
-attached to either method.
-
-Two things this figure still does not cover, both owned elsewhere: the detector is a **sphere** at
-`h_obs`, so "the detector plane" is its local tangent plane (a true telescope-plane crossing, with
-obliquity and the impact point, is **M5e**), and the emission-position row of the map figure
-(`|dE|`, 281 m for the table) is the table's own inversion residual rather than an arrival quantity —
-in the forward framing the emission position is an input.
+**The cost figure, and why its verdict depends on the protocol.**  `m5b_lookup_steady.png` plots the
+lookup with the table **reused** - 154.8 us from `results/M5b_lookup_bench.csv` - because that is how
+a table is used.  The same table costs 262.0 us on its first lookup (a fresh build) and 24.7 ms per
+photon when the build is charged to it, so the answer to "which is faster" flips with the protocol:
+the leg (225.5 us batched, 1127 us per call) wins on a per-photon-build protocol, the table wins on
+reuse.  Against the **compiled** C++ table (0.449 us/photon with its build cached) every Python number
+here is 345-55 000x away, which is the number that matters for production.
 
 ### Per-photon gate accounting — the gate is "at every photon"
 
@@ -2975,63 +2925,11 @@ Two consequences.
   and the regime where the table loses (this one, 495 photons) are disjoint — and the leg's is the
   smaller and the cheaper of the two.
 
-### The run-time figure — `plot/m5b_time_vs_table.png`
+### The cost rows
 
-The same machinery (`scripts/m5b_plot_map.py --time`), the same 3-panel layout, emission plane and
-guide lines, but the colour is the **per-photon run time expressed as a factor of the production
-table** — `t / 0.449 µs`, so 1.0 is `traceCurvedGround` and every plotted value answers "how far from
-production" (log scale; no tolerance contour, and the notebook's norm-extension is switched off so a
-placeholder tolerance cannot stretch the colour bar).  `--time-us` plots raw microseconds instead.
-The unit is not cosmetic: **every timing in this bench is numpy or Python** while the production
-table is C++, so a direct head-to-head answers only "which Python implementation is faster" — the
-reading that made the first version of this figure look like "the table is slow".  **Three rows**,
-all on the same 98 499 photons, because "which is faster" changes with the node count — and the row
-that matters is the one where the inversion is *accurate*:
-
-| row | inversion | curve table | inversion faster on | median ratio |
-|---|---|---|---|---|
-| 1 | leg 128 nodes, **103.2 us = 230x C++** (flat) | build + lookup, **37 066 us = 82 553x C++** | 98 499/98 499 = 100 % | 359x |
-| 2 | leg 24 nodes, **18.8 us = 42x C++** (flat) | warm lookup, **217.4 us = 484x C++** | 98 499/98 499 = 100 % | 11.6x |
-| 3 | leg 256 nodes, **204.9 us = 456x C++** (flat) | warm lookup, **217.4 us = 484x C++** | **55 913/98 499 = 56.8 %** | **1.06x — parity** |
-
-Read the last column with the unit in mind: **nothing measured here beats the production table** —
-the numpy leg is 42-456x it and the Python table 484-82 553x it — and the "100 %" rows are statements
-about the Python table only.
-
-Row 1 is what the table costs under *this benchmark's protocol* — one dedicated table per photon —
-and its structure is the leg length: the build is 0.012 s at `h_p` 3.5-10 km, 0.091 s at 60-120 km
-and 0.004 s below the detector.  Rows 2 and 3 are the per-photon comparison, and row 3 is the one to
-read: **256 nodes is the only setting that passes the accuracy gate** (*Per-photon gate accounting*),
-and there the numpy leg is at **parity** with the *Python* table (56.8 % of photons, ratio limits
-±0.23 decades) — the speed advantage of rows 1-2 evaporates exactly where the inversion becomes
-usable.  Against the compiled C++ table (0.449 us/photon, 29.5 s / 214.3 MB build cached on disk)
-the same three legs are 42x / 230x / **456x slower**, which the script prints and the panel labels
-carry (no C++ number is drawn, because nothing C++ is timed in this bench).
-
-The inversion's panel is **flat by construction** — the vectorized leg costs the same per photon
-whatever the geometry — which is the architectural claim (no cold case, no grid, no refusal
-classes).  A flat panel is the honest picture of that, not a defect: the two figures answer
-different questions, accuracy (previous section) and cost (this one).
-
-**Do not read this figure as "the table is slow."**  Every row flatters the inversion for reasons
-that are properties of *this benchmark*, not of the table:
-
-1. Row 1 gives every photon a **dedicated table** at its own `(theta, h_obs, h_p)`, so 99.4 % of
-   those 37 ms is build.  That is the price of the M5b like-for-like protocol, and it is not how
-   the table is used: production builds **once** per configuration (29.5 s / 214.3 MB, cached on
-   disk) and then amortises it across every photon that shares a direction.
-2. Rows 2-3 compare the numpy leg against the **Python** table (217 us warm lookup).  The compiled
-   C++ table is **0.449 us/photon** — 42x faster than the 18.8 us leg, 230x faster than the 103 us
-   leg, and **456x faster than the 204.9 us leg in row 3**, i.e. than the one that passes.
-
-So on speed the honest ordering for production is C++ table (0.449 us) < numpy leg (18.8 us at 24
-nodes, 103 at 128, 205 at 256) < Python table (217 us warm, 37 ms per-photon build) — and the
-inversion is only clearly faster *than the Python table* at the node counts that fail the accuracy
-gate.  The inversion's case is **not speed**: it is memory (no 214 MB grid), no build, no refusal
-classes, no grid floor, and accuracy that is set by the node count rather than by a stored table.  A
-compiled leg could close the 42-456x gap, which is exactly why the compiled *inversion* port stays
-deferred until M5b shows the accuracy case closes (`Plan.md` §M5, decision 4) — and M5b's answer
-(0 fails at 256 nodes versus the table's 495) is what makes that question live rather than moot.
+The lookup cost is `m5b_lookup_steady.png`, and the reasoning behind its verdict is in
+*The cost figure, and why its verdict depends on the protocol* above; the per-photon build
+cost and the compiled C++ yardstick are in the table that follows.
 
 ### The build cost, and the numba kernel
 
@@ -3080,9 +2978,10 @@ per photon) from a multi-day job into a seven-minute one.
 | inversion, **production leg**, 24 nodes | **18.3 µs** | M5b stage A |
 | inversion, leg, 64 / 128 nodes / 8×24 panels | 52.7 / 110.9 / 132.5 µs | M5b stage A |
 | inversion, leg, **256 nodes** | **201 µs** | M5b stage G / map |
+| inversion, leg, **one photon per call** (24 / 128 / 256 nodes) | **981 / 1 037 / 1 127 µs** | `M5b_lookup_bench.csv` |
 | table, per-photon build (cold) | **10.0–12.4 s** (95th 27–29, max 30–69) | M5b stage B / map |
-| table, warm lookup at a stored height | 196–252 µs | M5b stage B / map |
-| table, production shape (10 heights, between-height) | build 121–216 s, lookup **2.15–3.26 ms** | M5b stage D |
+| table, warm lookup at a stored height | 196–252 µs first lookup / **155 µs steady state** | M5b stage B / map, bench |
+| table, production shape (10 heights, between-height) | build 121–216 s, lookup **2.15–3.26 ms** first / **2 968 µs** steady | M5b stage D, bench |
 | `ExactTracer` (python) | 6373 µs | Result.md M5 |
 
 ### What M5b settles, and what it does not

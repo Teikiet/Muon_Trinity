@@ -44,7 +44,8 @@ from scripts.m5b_headtohead import _run_jobs                    # noqa: E402
 
 NPZ = Path(os.environ.get("TBR_M5B_MAP_NPZ",
                           str(ROOT / "plot" / "m5b_table_vs_inversion.npz")))
-PHOTONS = ROOT / "random_photons_exact.npz"
+PHOTONS = Path(os.environ.get("TBR_M5B_PHOTONS",
+                          str(ROOT / "random_photons_exact.npz")))
 OUT_CSV = ROOT / "results" / "M5b_stage_h.csv"
 
 TOL_M = 3.0e-2

@@ -286,34 +286,43 @@ by 6 for the 128-node leg (max 45.8 mm, all at `s > 1 100 km`), while the **256-
 (max 1.65 mm).  The two failure regimes are disjoint, so no single sample ever showed both; stage H
 (`scripts/m5b_stage_h.py`) shows the table's 495 are a node budget rather than a limit (736 mm at
 `n_p=500` → 53 µm at 4000, at 8× the build cost).
-The error maps for that comparison are `plot/m5b_inversion_vs_table.png` — **five** 3-panel rows
-(geometric path, optical path at leg 128 and 256, direction, position), drawn with the notebook
-error-map cell's own code via `scripts/m5b_plot_map.py` on the **whole record** built by
-`scripts/m5b_table_map.py` with `M5B_MAP_ALL=1`: **98 499 photons** (every photon in the plotted
-plane), 30 x 25 log cells, **both branches** — 83 803 above the detector and 14 696 below it, sight
-zenith 0.50-144.88 deg, **0 refused**.  The middle panel is the curve table, the right panel is
-which method wins, and the panel titles carry the per-photon gate counts.  Each photon gets a
+
+**The figures are drawn from the with-returns record** (`random_photons_numba_with_returns.npz`:
+105 000 photons = 100 000 base + 5 000 *returning*, **103 499** in the plotted plane — 88 803 above
+and 14 696 below the detector, 0 refusals).  Its `numba` backend agrees with the M2-validated Python
+`ExactTracer` on the 100 000 shared photons to **0.16 mm** in path length and **2.2e-6 µrad** in
+direction, so it is a sound reference.  The returning (turned/perigee) rays are the hard cases.
+The error maps for that comparison are now **six standalone figures** (`plot/m5b_{direction,position,
+timing,path,optical_path,lookup_steady}.png`) — one 3-panel row `[forward inversion | curve table |
+which wins]` per quantity, drawn with the notebook error-map cell's own code via
+`scripts/m5b_plot_map.py`, from the data built by `scripts/m5b_table_map.py` with `M5B_MAP_ALL=1`:
+**103 499 photons** (every photon in the plotted plane of the 105 000-photon with-returns record),
+30 x 25 log cells, **both branches** — 88 803 above the detector and 14 696 below it, sight zenith
+0.50-144.88 deg, **0 refused**.  The middle panel is the curve table, the right panel is which method
+wins; the colour bar spans the data (no tolerance marker or contour) and the leg is the 256-node
+setting throughout — the only one that passes the gate.  Each photon gets a
 dedicated table at its own `(theta, h_obs, h_p)`, which is
 what `tbr/backward_table_numba.py` makes affordable: it compiles the per-node quadrature for both
 branches (1366x measured, 11.70 s -> 0.009 s at `n_p=500, n_h=2`, machine-epsilon agreement with
-the Python build), and the full 98 499-build run takes 444.5 s against a projected multi-day Python
-run.  The **cost** side of the same comparison is `plot/m5b_time_vs_table.png` (colour = per-photon
-run time **as a factor of the production C++ table**, `t / 0.449 us`, so 1.0 = `traceCurvedGround`;
-`--time-us` gives raw microseconds; **three** rows: the table's build+lookup, its warm lookup against
-the 24-node leg, and its warm lookup against the **256-node** leg - the only setting that passes the
-gate, where the two are at **parity**, 56.8 % of photons, 1.06x).  On that scale the numpy legs are
-42x / 230x / 456x the production table and the *Python* table 484x warm / 82 553x with its
-per-photon build - i.e. nothing measured in this bench beats production.  The same data also answers
-the **forward** question - `plot/m5b_arrival_state.png` (`--arrival`): given the photon's emission
-state, the state it arrives with at the detector is accurate to **45.9 mm** across the detector plane
-at leg 128 (1.65 mm at 256) against the table's 0.736 m, **0.153 ns** in arrival time (5.5 ps at 256)
-against 2.45 ns, and its **arrival direction is arithmetic and method-independent**
-(`sin theta_obs = p / u(h_obs)`, median 7.3e-6 urad, max 5.9e-3 urad on the whole record).  That
-figure must not be
-read as "the table is slow": row 1 charges the table a dedicated build per photon (a benchmark
-protocol - production builds once, 29.5 s / 214.3 MB, cached), and the 217 us warm lookups are the
+the Python build).  `m5b_lookup_steady.png` is the **cost** figure: the lookup with the table
+**reused** (154.8 us, `results/M5b_lookup_bench.csv`) against the same leg, because that is how a
+table is used — the answer to "which is faster" flips with the protocol (a per-photon build costs
+24.7 ms, the first lookup on a fresh table 262.0 us), and against the compiled C++ table
+(0.449 us/photon with its build cached) every Python number here is 345-41 103x away.
+The **forward** question is `m5b_direction.png` + `m5b_position.png` + `m5b_timing.png`: given the
+photon's emission state, the state it arrives with at the detector — where the arrival direction is
+**arithmetic and method-independent** (`sin theta_obs = p / u(h_obs)`), the position error is the
+`|ds| x sin(theta_obs)` part of the path error, and the timing error is `|dL_opt| / c`.  Those
+figures must not be
+read as "the table is slow": the per-photon-build protocol charges the table a dedicated build per
+photon (a benchmark protocol - production builds once, 29.5 s / 214.3 MB, cached), and the warm
+lookups are the
 *Python* table against the compiled C++ **0.449 us/photon**, i.e. the table is 42x / 230x / 456x
-faster than the 24 / 128 / 256-node numpy legs.  So the inversion is clearly faster than the Python
+faster than the 24 / 128 / 256-node numpy legs.  That 217 us is also the **first** lookup on a
+*freshly built* table; with the table **reused** (`scripts/m5b_lookup_bench.py`) it is **155 us**, so
+like-for-like the Python table lookup is 1.4x faster than the 256-node leg batched (215.9 us) and
+7.3x faster per call (1 127 us) - while the *between-height* lookup of the production shape
+(10 stored heights) is 2 968 us, 14x slower than that leg.  So the inversion is clearly faster than the Python
 table only at node counts that fail the accuracy gate, and the compiled port of the
 *inversion* is still deferred: M5b must first show the inversion is at least as accurate as the
 table, whose C++ yardstick is 0.449 µs/photon plus a 29.5 s / 214 MB build

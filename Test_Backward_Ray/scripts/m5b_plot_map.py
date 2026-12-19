@@ -50,9 +50,11 @@ reproduces the same figure from the committed data.
 """
 from __future__ import annotations
 
+import csv
 import json
 import os
 import sys
+import textwrap
 import warnings
 from pathlib import Path
 
@@ -68,7 +70,8 @@ from tbr import forward_inversion as fi             # noqa: E402
 
 NOTEBOOK = ROOT / "SphericalRayTracingRegularizedQuandrature.ipynb"
 NPZ = Path(os.environ.get("TBR_M5B_MAP_NPZ", str(ROOT / "plot" / "m5b_table_vs_inversion.npz")))
-PHOTONS = ROOT / "random_photons_exact.npz"
+PHOTONS = Path(os.environ.get("TBR_M5B_PHOTONS",
+                          str(ROOT / "random_photons_exact.npz")))
 OUT_DIR = ROOT / "plot"
 OUT_PNG = OUT_DIR / "m5b_inversion_vs_table.png"
 RUN_MARKER = "# ---------------- run ----------------"
@@ -79,6 +82,11 @@ PATH_TOL_M, OPT_TOL_M, ZEN_TOL_URAD, POS_TOL_M = 1.0e-2, 3.0e-2, 1.0, 1.0e-2
 CXX_US_PER_PHOTON = 0.449
 # for the arrival-time row: metres of optical path per nanosecond
 C_M_PER_NS = 0.299792458
+NL = chr(10)          # explicit, so no backslash escapes in the panel text
+# Plotting floor, per panel: values below `panel max * FLOOR_FRACTION` are drawn AT the floor.
+# It only exists to keep the smoothed log map free of the denormals `contourf` rejects; the
+# bar label says so, and the printed counts use the raw numbers.
+FLOOR_FRACTION = 1e-6
 
 
 def _cell_source():
@@ -129,10 +137,15 @@ def _patch_decorate(ns, inv_label, extra_left="", strip_error=False, table_note=
         if table_note and text.startswith("Curved-ray table:"):
             text = text + table_note
         out = orig(ax, text, *args, **kwargs)
+        # The notebook sets one long line at fontsize 11, and our titles carry the gate verdicts and
+        # protocol notes on top of that, so adjacent panels ran into each other.  Wrap the title and
+        # shrink it; the in-panel notes are wrapped line by line so their layout survives.
+        ax.set_title(textwrap.fill(text, 56), fontsize=11)
         note = (inv_text if (inv_text and text.startswith(inv_label)) else
                 tab_text if (tab_text and text.startswith("Curved-ray table:")) else "")
         if note:
-            ax.text(0.02, 0.03, note, transform=ax.transAxes, fontsize=8, color="white",
+            wrapped = NL.join(textwrap.fill(line, 44) for line in note.split(NL))
+            ax.text(0.02, 0.03, wrapped, transform=ax.transAxes, fontsize=9.0, color="white",
                     va="bottom", ha="left", zorder=20,
                     bbox=dict(boxstyle="round,pad=0.3", fc="black", ec="0.8", alpha=0.8))
         return out
@@ -183,7 +196,7 @@ def _patch_for_data(ns, floor):
         norm = orig_norm(*maps, tol=tol)
         if norm is not None:
             lo = max(float(norm.vmin), float(floor))
-            hi = max(float(norm.vmax), lo * 10.0)
+            hi = max(float(norm.vmax), lo * 1.5)
             norm = type(norm)(vmin=lo, vmax=hi)
         return norm
 
@@ -191,329 +204,246 @@ def _patch_for_data(ns, floor):
     ns["_error_norm"] = norm_floored
 
 
-def _row(ns, x, z, e_inv, e_tab, quantity, unit, tol, inv_label, fname, extra_left="",
-         strip_error=False, floor=None, table_note="", inv_text="", tab_text=""):
-    """One 3-panel comparison row, drawn by the notebook's make_comparison_row.
+def _bench():
+    """Steady-state lookup cost from scripts/m5b_lookup_bench.py, if it has been run.
 
-    Errors below `tol/1000` are drawn AT that floor.  Without it the notebook's log colour norm
-    collapses on this data: the inversion's direction residuals are ~1e-8 urad against a 1 urad
-    tolerance, and the smoothed log map then contains a denormal (vmin ~ 1e-287) that `contourf`
-    rejects with "upper_level must be larger than lower_level".  The floor is a plotting
-    convention only - the printed win fractions use the raw numbers.
+    The benchmark times ONE lookup per FRESHLY BUILT table (one dedicated table per photon); the
+    cost figure needs the reuse case, which is what a table is actually for.
+    """
+    path = ROOT / "results" / "M5b_lookup_bench.csv"
+    try:
+        with path.open() as fh:
+            rows = list(csv.DictReader(fh))
+    except OSError:
+        return None
+    vals = [float(r["steady_med_us"]) for r in rows if r["kind"] == "stored_height"]
+    return float(np.median(vals)) if vals else None
 
-    `floor=None` disables the clamping (the time figure needs none); `tol` must still be numeric
-    because the notebook formats it unconditionally.
+
+def _make_row(ns, x, z, e_inv, e_tab, quantity, unit, fname, inv_label, extra_left="",
+              table_note="", inv_text="", tab_text="", strip_error=False):
+    """Draw ONE 3-panel row - from the NOTEBOOK's own primitives - with a colour scale PER PANEL.
+
+    Why not just call the notebook's `make_comparison_row`: it builds ONE log norm and shares it
+    between the two map panels.  On this data the leg's low-error half of the plane is ~1e4 below
+    the table's worst case (measured: 377 of 660 occupied bins sit below the shared floor), so the
+    shared scale squeezes it into the bottom decade and the clamped bins render as one flat plateau
+    whose edge follows the bin grid - a carpet of tiles that reads as an artifact.
+
+    Everything here is still the notebook's - `bin_stats`, `reachable_bin_mask`,
+    `gaussian_smooth_log`, `_draw_map`, `decorate_axes`, `_make_log_colorbar` - only the assembly is
+    ours, so each panel gets its own bar and the floor is explicit in the bar's label.
     """
     plt.close("all")
-    floor = float(floor) if floor is not None else (float(tol) * 1e-3 if tol else None)
     e_inv = np.asarray(e_inv, float)
     e_tab = np.asarray(e_tab, float)
-    if floor:
-        n_inv = int(np.sum((e_inv > 0) & (e_inv < floor)))
-        n_tab = int(np.sum((e_tab > 0) & (e_tab < floor)))
-        e_inv = np.where(np.isfinite(e_inv) & (e_inv > 0), np.maximum(e_inv, floor), e_inv)
-        e_tab = np.where(np.isfinite(e_tab) & (e_tab > 0), np.maximum(e_tab, floor), e_tab)
-        print("   floor %.3g %s: clamped %d inversion / %d table values" % (floor, unit, n_inv, n_tab))
+    # keep the RAW numbers: the printed win fraction and medians must not be computed on the floored
+    # arrays, or each panel's own floor would decide the comparison.
+    raw_inv = e_inv.copy()
+    raw_tab = e_tab.copy()
+
+    def floored(v):
+        """Clamp below `top * FLOOR_FRACTION` and report how many values were clamped."""
+        finite = v[np.isfinite(v) & (v > 0)]
+        top = float(np.max(finite)) if finite.size else 1.0
+        floor = max(top * FLOOR_FRACTION, float(np.finfo(float).tiny))
+        n_below = int(np.sum((v > 0) & (v < floor)))
+        return np.where(np.isfinite(v) & (v > 0), np.maximum(v, floor), v), floor, n_below
+
+    e_inv, floor_inv, n_below_inv = floored(e_inv)
+    e_tab, floor_tab, n_below_tab = floored(e_tab)
+    print("   floors: leg %.3g %s (%d values drawn at it), table %.3g %s (%d)"
+          % (floor_inv, unit, n_below_inv, floor_tab, unit, n_below_tab))
+
     _patch_decorate(ns, inv_label, extra_left, strip_error=strip_error, table_note=table_note,
                     inv_text=inv_text, tab_text=tab_text)
-    _patch_for_data(ns, floor if floor else 1e-300)
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message=".*non-interactive.*")
-        ns["make_comparison_row"](np.asarray(x, float), np.asarray(z, float),
-                                  e_inv, e_tab, quantity, unit,
-                                  float(tol) if tol else None,
-                                  ns["ZENITH_LINES_DEG"], ns["LINE_OBS_H_KM"], "", "all")
-    fig = plt.gcf()
+    _patch_for_data(ns, min(floor_inv, floor_tab))
+
+    m_inv, c_inv = ns["bin_stats"](x, z, e_inv)
+    m_tab, c_tab = ns["bin_stats"](x, z, e_tab)
+    reach = ns["reachable_bin_mask"]("all")
+    ok_inv = reach & (c_inv >= ns["MIN_COUNT"])
+    ok_tab = reach & (c_tab >= ns["MIN_COUNT"])
+    m_inv = ns["gaussian_smooth_log"](m_inv, ok_inv)
+    m_tab = ns["gaussian_smooth_log"](m_tab, ok_tab)
+    ok_both = ok_inv & ok_tab & np.isfinite(m_inv) & np.isfinite(m_tab)
+    m_inv_r = ns["gaussian_smooth_log"](m_inv, ok_both)
+    m_tab_r = ns["gaussian_smooth_log"](m_tab, ok_both)
+    ratio = np.full_like(m_inv, np.nan)
+    ratio[ok_both] = np.log10(m_tab_r[ok_both] / m_inv_r[ok_both])
+
+    norm_inv = ns["_error_norm"](m_inv[ok_inv & np.isfinite(m_inv)], tol=None)
+    norm_tab = ns["_error_norm"](m_tab[ok_tab & np.isfinite(m_tab)], tol=None)
+    if norm_inv is None or norm_tab is None:
+        print("[%s] no bins meet MIN_COUNT=%g; skipped" % (quantity, ns["MIN_COUNT"]))
+        return None
+
+    fig, axes = plt.subplots(1, 3, figsize=(24, 7.0), constrained_layout=True)
+    for ax in axes:
+        ax.set_facecolor("black")
+    ns["_draw_map"](axes[0], m_inv, c_inv, reach, "turbo", norm_inv)
+    ns["_draw_map"](axes[1], m_tab, c_tab, reach, "turbo", norm_tab)
+    limit = max(float(np.max(np.abs(ratio[ok_both]))) if np.any(ok_both) else 1.0, 1e-6)
+    mesh_ratio = ns["_draw_map"](axes[2], ratio, ok_both, reach, "coolwarm",
+                                 ns["TwoSlopeNorm"](vmin=-limit, vcenter=0.0, vmax=limit),
+                                 log=False)
+
+    sm = ", smoothed sigma=%g" % ns["SMOOTH_SIGMA"] if ns["SMOOTH_SIGMA"] else ""
+    stat = ns["BIN_STAT"].capitalize()
+    lines = ns["ZENITH_LINES_DEG"]
+    h_obs = ns["LINE_OBS_H_KM"]
+    ns["decorate_axes"](axes[0], "Forward lookup: %s %s error%s" % (stat, quantity, sm), lines, h_obs)
+    ns["decorate_axes"](axes[1], "Straight chord: %s %s error%s" % (stat, quantity, sm), lines, h_obs)
+    ns["decorate_axes"](axes[2], "Which is better? (%s)%s" % (quantity, sm), lines, h_obs,
+                        dark_top=True)
+    for ax, norm, floor in ((axes[0], norm_inv, floor_inv), (axes[1], norm_tab, floor_tab)):
+        ns["_make_log_colorbar"](
+            fig, ax, norm, "turbo",
+            "%s %s at the emission point (%s, log scale; below %.3g drawn at the floor)"
+            % (stat, quantity, unit, floor))
+    fig.colorbar(mesh_ratio, ax=axes[2], pad=0.02).set_label(
+        "log10(straight error / lookup error)\nred: curved lookup better | blue: straight better")
     _relabel_axes(fig, time_mode=strip_error)
     path = OUT_DIR / fname
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+    both = np.isfinite(raw_inv) & np.isfinite(raw_tab) & (raw_inv > 0) & (raw_tab > 0)
+    win = int(np.sum(raw_inv[both] < raw_tab[both]))
+    print("%-30s | photons %6d | inversion better on %6d (%.1f%%) | median: leg %.3g %s, "
+          "table %.3g %s | max: leg %.3g, table %.3g"
+          % (quantity, int(both.sum()), win, 100.0 * win / max(int(both.sum()), 1),
+             float(np.median(raw_inv[both])), unit, float(np.median(raw_tab[both])), unit,
+             float(np.max(raw_inv[both])), float(np.max(raw_tab[both]))))
+    print("   wrote %s" % path.name)
     return path
 
 
-def _compose(paths, out_png):
-    """Stack the per-row PNGs into the published figure."""
-    imgs = [Image.open(p) for p in paths]
-    width = max(i.width for i in imgs)
-    height = sum(i.height for i in imgs)
-    canvas = Image.new("RGB", (width, height), "white")
-    y = 0
-    for im in imgs:
-        canvas.paste(im.convert("RGB"), (0, y))
-        y += im.height
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out_png)
-    print("wrote %s (%d x %d px, %d rows)" % (out_png.name, canvas.width, canvas.height,
-                                              len(imgs)))
-    return out_png
+def _one_row(*args, **kwargs):
+    """Back-compatible name for `_make_row`."""
+    return _make_row(*args, **kwargs)
 
-
-def _time_figure(ns, d, x, z):
-    """Colour = per-photon run time, in the same 3-panel layout as the error rows.
-
-    Row 1: the inversion's leg (128 nodes) against the table's **build + lookup** - which is what
-    the table costs when a dedicated table is built per photon, i.e. this benchmark's protocol.
-    Row 2: the inversion's leg (24 nodes) against the table's **warm lookup only** (a stored
-    height, no build) - the fairest per-photon comparison, and the number the C++ table is quoted
-    at (0.449 us/photon there, 217 us in this Python bench).
-
-    The inversion's panel is flat by construction: the vectorized leg costs the same per photon
-    whatever the geometry, which is the architectural claim (no cold case, no grid).
-
-    CAUTION - this figure does NOT show the table to be slow.  Row 1 charges the table a dedicated
-    build per photon (a benchmark protocol, not the production usage: production builds once, 29.5 s
-    / 214.3 MB, cached, then 0.449 us/photon in C++).  Row 2's 217 us is the PYTHON table; the
-    compiled C++ table at 0.449 us/photon is ~42x FASTER than the 18.8 us numpy leg.  On speed the
-    inversion loses to the compiled table; its case is memory, no build and no refusal classes.
-    """
-    nodes = [int(v) for v in d["leg_nodes"]]
-    i24 = nodes.index(24) if 24 in nodes else 0
-    i128 = nodes.index(128) if 128 in nodes else len(nodes) - 1
-    i256 = nodes.index(256) if 256 in nodes else len(nodes) - 1
-    us = np.asarray(d["leg_us_per_photon"], float)
-    valid = d["table_valid"].astype(bool)
-    build_us = np.where(valid, np.asarray(d["table_build_s"], float) * 1e6, np.nan)
-    lookup_us = np.where(valid, np.asarray(d["table_lookup_us"], float), np.nan)
-
-    # Every number below is a measurement in THIS bench - i.e. numpy and Python - and the
-    # production table is C++ at 0.449 us/photon.  Comparing the two implementations directly is
-    # what makes the figure read as "the table is slower", which is false in production, so the
-    # colour is expressed as a factor of the production table: 1.0 = the C++ table.  `--time-us`
-    # gives the raw microseconds instead.
-    vs_cxx = "--time-us" not in sys.argv
-    scale = CXX_US_PER_PHOTON if vs_cxx else 1.0
-    unit = "x C++ table" if vs_cxx else "us"
-
-    def factor(us_value):
-        return "%.0fx" % (us_value / CXX_US_PER_PHOTON)
-
-    rows = [
-        ("time per photon", unit, None,
-         "Forward inversion (leg %d nodes, %.1f us = %s C++):" % (128, us[i128], factor(us[i128])),
-         np.full(x.size, us[i128] / scale), (build_us + lookup_us) / scale,
-         "m5b_row_time_build.png", "",
-         " (flat; the table's 37 ms is 99.4 %% a per-photon build)",
-         "the curve table, build + lookup",
-         " (PYTHON, this benchmark's protocol: one build per photon)"),
-        ("time per photon", unit, None,
-         "Forward inversion (leg %d nodes, %.1f us = %s C++):" % (24, us[i24], factor(us[i24])),
-         np.full(x.size, us[i24] / scale), lookup_us / scale,
-         "m5b_row_time_lookup.png", "",
-         " (flat; %.1fx faster than the PYTHON table - but 24 nodes FAILS the accuracy gate)"
-         % (float(np.median(lookup_us[valid])) / us[i24]),
-         "the curve table, warm lookup only", " (PYTHON warm lookup, %s C++)"
-         % factor(float(np.median(lookup_us[valid])))),
-        ("time per photon", unit, None,
-         "Forward inversion (leg %d nodes, %.1f us = %s C++):" % (256, us[i256], factor(us[i256])),
-         np.full(x.size, us[i256] / scale), lookup_us / scale,
-         "m5b_row_time_parity.png", "",
-         " (flat; %.2fx - PARITY with the PYTHON table, and 256 nodes is the only setting that "
-         "passes the accuracy gate)" % (float(np.median(lookup_us[valid])) / us[i256]),
-         "the curve table, warm lookup only", " (PYTHON warm lookup, %s C++)"
-         % factor(float(np.median(lookup_us[valid])))),
-    ]
-
-    paths = []
-    for (quantity, unit, _tol, inv_label, e_inv, e_tab, fname, extra, note, tab_label,
-         tn) in rows:
-        both = np.isfinite(e_inv) & np.isfinite(e_tab) & (e_inv > 0) & (e_tab > 0)
-        win = int(np.sum(e_inv[both] < e_tab[both]))
-        m_inv = float(np.median(e_inv[both])) * scale
-        m_tab = float(np.median(e_tab[both])) * scale
-        print("%-34s | photons %6d | inversion faster on %6d (%.1f%%) | median: inv %.1f us (%s C++), "
-              "table %.1f us (%s C++)"
-              % (tab_label, int(both.sum()), win, 100.0 * win / max(int(both.sum()), 1),
-                 m_inv, factor(m_inv), m_tab, factor(m_tab)))
-        paths.append(_row(ns, x, z, e_inv, e_tab, quantity, unit, 1.0e9, inv_label + note, fname,
-                          extra, strip_error=True, floor=0.0, table_note=tn))
-    print("baseline (corsika README 13.2): traceCurvedGround %.3f us/photon with the 29.5 s / 214 MB "
-          "build cached on disk = 1.0 on this scale.  The 24 / 128 / 256-node numpy legs are "
-          "%.0fx / %.0fx / %.0fx it, i.e. EVERYTHING plotted here is slower than the production "
-          "table - the Python table more so (%s)."
-          % (CXX_US_PER_PHOTON, us[i24] / CXX_US_PER_PHOTON, us[i128] / CXX_US_PER_PHOTON,
-             us[i256] / CXX_US_PER_PHOTON, factor(float(np.median(lookup_us[valid])))))
-    return _compose(paths, OUT_DIR / "m5b_time_vs_table.png")
-
-
-def _arrival_figure(ns, d, legs, x, z, ho, hp, th_sight_deg, te_exact_deg, s_ex, L_ex):
-    """The ARRIVAL-state figure: the emission point in, the state at the DETECTOR out.
-
-    Rows (same photons, same model, still indexed by the EMISSION point as the main figure):
-
-      arrival position on the detector plane   |ds| * sin(theta_obs)     tol 1 cm
-      the same at leg 256 nodes (the setting that passes)
-      arrival path length                      |ds|                     tol 1 cm
-      arrival time                             |dL_opt| / c             tol 0.1 ns
-
-    Why there is no "arrival direction" row: in the production shape the arrival zenith is
-    ARITHMETIC from the photon's own direction (`sin theta_obs = p / u(h_obs)`,
-    `forward_inversion.theta_from_invariant`) - method-independent, roundoff for BOTH methods.
-    That is a statement, not a comparison, and a two-panel row would imply a comparison that does
-    not exist; the number is printed here and recorded in Result.md.
-
-    `|ds| * sin(theta_obs)` is the part of the path error that displaces the photon ACROSS the
-    detector plane; the `|ds| * cos(theta_obs)` part arrives early/late along the radius instead,
-    which is why a near-vertical photon can have a large `|ds|` and still land on the same spot.
-    """
-    valid = d["table_valid"].astype(bool)
-    sin_th = np.sin(np.deg2rad(th_sight_deg))
-
-    u_p, _ = fi._u_and_uprime(hp)
-    p_ex = u_p * np.sin(np.deg2rad(te_exact_deg))
-    th_arr = fi.theta_from_invariant(ho, p_ex)            # acute value, in [0, 90]
-    # a turned (perigee) ray arrives with a zenith above 90 deg: the invariant gives the acute
-    # value and the branch is 180 - it (the same resolution `theta_from_invariant` documents).
-    th_arr = np.where(np.asarray(th_sight_deg, float) > 90.0, 180.0 - th_arr, th_arr)
-    dth_arr = np.abs(th_arr - th_sight_deg) * np.pi / 180.0 * 1e6
-    print("arrival direction: |theta_from_invariant(p) - theta_sight_exact| = median %.3e urad, "
-          "max %.3e urad - arithmetic and method-independent, so no row is drawn"
-          % (float(np.median(dth_arr)), float(np.max(dth_arr))))
-
-    def masked(a):
-        return np.where(valid, np.asarray(a, float), np.nan)
-
-    ds = {n: np.abs(legs[n]["s"] - s_ex) for n in (128, 256)}
-    dL = {n: np.abs(legs[n]["L"] - L_ex) for n in (128, 256)}
-    ds_tab = masked(np.abs(d["table_ds_m"]))
-    dL_tab = masked(np.abs(d["table_dL_m"]))
-
-    inv128 = "Forward inversion (leg 128 nodes):"
-    inv256 = "Forward inversion (leg 256 nodes):"
-    proj = ("the part of the path error that moves the photon ACROSS the detector plane;\n"
-            "  the |ds| x cos(theta_obs) part arrives early/late along the radius instead")
-    rows = [
-        ("arrival position on the detector plane", "m", 1.0e-2, inv128,
-         ds[128] * sin_th, ds_tab * sin_th, "m5b_row_arrival_position.png",
-         " [= |ds| x sin(theta_obs)]", " [table |ds| x sin(theta_obs)]", proj,
-         "the same projection applied to the table's own |ds|"),
-        ("arrival position on the detector plane", "m", 1.0e-2, inv256,
-         ds[256] * sin_th, ds_tab * sin_th, "m5b_row_arrival_position256.png",
-         " [= |ds| x sin(theta_obs); 256 nodes is the setting that passes the 3 cm gate]",
-         " [table |ds| x sin(theta_obs)]", proj,
-         "the same projection applied to the table's own |ds|"),
-        ("arrival path length", "m", 1.0e-2, inv128, ds[128], ds_tab,
-         "m5b_row_arrival_path.png", " [how far the photon travelled]",
-         " [the table's own |ds|]", "", ""),
-        ("arrival time", "ns", 0.1, inv128, dL[128] / C_M_PER_NS, dL_tab / C_M_PER_NS,
-         "m5b_row_arrival_time.png", " [= |dL_opt| / c, c = 0.2998 m/ns; 3 cm = 0.1 ns]",
-         " [the table's |dL_opt| / c]", "", ""),
-    ]
-
-    paths = []
-    for (quantity, unit, tol, inv_label, e_inv, e_tab, fname, extra, tnote, itxt, ttxt) in rows:
-        e_inv = np.asarray(e_inv, float)
-        e_tab = np.asarray(e_tab, float)
-        both = np.isfinite(e_inv) & np.isfinite(e_tab) & (e_inv > 0) & (e_tab > 0)
-        win = int(np.sum(e_inv[both] < e_tab[both]))
-        print("%-38s tol %-6g %-4s | photons %6d | inversion better on %6d (%.1f%%) | "
-              "median: inv %.3g, table %.3g"
-              % (quantity, tol, unit, int(both.sum()), win,
-                 100.0 * win / max(int(both.sum()), 1),
-                 float(np.median(e_inv[both])), float(np.median(e_tab[both]))))
-        paths.append(_row(ns, x, z, e_inv, e_tab, quantity, unit, tol, inv_label, fname, extra,
-                          table_note=tnote, inv_text=itxt, tab_text=ttxt))
-    return _compose(paths, OUT_DIR / "m5b_arrival_state.png")
 
 
 def main():
     if not NPZ.exists():
-        raise SystemExit(f"{NPZ} not found; run slurm/m5b_table_map.sbatch first")
+        raise SystemExit("%s not found; run slurm/m5b_table_map.sbatch first" % NPZ)
     ns = _namespace()
-    d = np.load(NPZ)
-    rec = np.load(PHOTONS)
+    # The colour bar spans the DATA: the notebook's tolerance marker (the black line and the
+    # "tol = X" label on the bar) and the magenta tolerance contour are both switched off.
+    ns["EXTEND_NORM_TO_TOL"] = False
+    ns["SHOW_TOL_CONTOUR"] = False
+
+    with np.load(NPZ) as z:
+        d = {k: z[k] for k in z.files}
+    with np.load(PHOTONS) as z:
+        rec = {k: z[k] for k in z.files}
     idx = d["idx"].astype(int)
     x = d["x_p_km"].astype(float)
     ho = d["h_obs_km"].astype(float)
     hp = d["h_p_km"].astype(float)
     th = d["theta_deg"].astype(float)
-    # The notebook's guide lines are straight chords in the CARTESIAN plane (h_obs + s cos(theta)),
-    # so the photons are plotted at their Cartesian vertical height, not their radial altitude:
-    #     z = r_p cos(phi) - R_E,   the two differ by r_p (1 - cos phi) ~ x^2 / (2 R_E)
-    # (3.1 km at x = 200 km, which is why the cloud and the guide lines did not line up).
-    r_e_km = float(rec["R_E_km"])
-    phi = np.radians(rec["end_phi_deg"].astype(float)[idx])
-    z = (r_e_km + hp) * np.cos(phi) - r_e_km
-    print("vertical coordinate: Cartesian height z = r_p cos(phi) - R_E; "
-          "max |z - h_p| = %.3f km at x = %.1f km"
-          % (np.max(np.abs(z - hp)), x[int(np.argmax(np.abs(z - hp)))]))
-    if "--time" in sys.argv:
-        ns["LINE_OBS_H_KM"] = float(np.median(ho))
-        _time_figure(ns, d, x, z)
-        return
     s_ex = d["s_exact_m"].astype(float)
     L_ex = d["L_exact_m"].astype(float)
     valid = d["table_valid"].astype(bool)
+    # The notebook's guide lines are straight chords in the CARTESIAN plane (h_obs + s cos(theta)),
+    # so the photons are plotted at their Cartesian vertical height:
+    #     z = r_p cos(phi) - R_E,   the two differ by r_p (1 - cos phi) ~ x^2 / (2 R_E)
+    r_e_km = float(rec["R_E_km"])
+    phi = np.radians(rec["end_phi_deg"].astype(float)[idx])
+    z = (r_e_km + hp) * np.cos(phi) - r_e_km
     ns["LINE_OBS_H_KM"] = float(np.median(ho))
-    print("sample %d photons; guide-line reference altitude %.4f km (sample median of h_obs)"
-          % (x.size, ns["LINE_OBS_H_KM"]))
+    print("record %s | npz %s | %d photons | z = r_p cos(phi) - R_E (max |z - h_p| %.3f km)"
+          % (PHOTONS.name, NPZ.name, idx.size, float(np.max(np.abs(z - hp)))))
+    print("sight zenith %.2f-%.2f deg | above/below the detector %d/%d | table valid %d"
+          % (th.min(), th.max(), int((hp >= ho).sum()), int((hp < ho).sum()), int(valid.sum())))
 
-    # ---- the inversion on the same photons
-    te_exact = rec["end_local_zenith_deg"].astype(float)[idx]
-    legs = {}
-    for nodes in (128, 256):
-        fi.QUAD_NODES = nodes
-        fi._QUAD_X, fi._QUAD_W = np.polynomial.legendre.leggauss(nodes)
-        _, te, s, L, ok, _ = fi.forward_state_leg(ho, hp, th)
-        legs[nodes] = dict(te=te, s=s, L=L, ok=ok)
+    # ---- the leg at 256 nodes: the only setting that passes the L_opt gate
+    fi.QUAD_NODES = 256
+    fi._QUAD_X, fi._QUAD_W = np.polynomial.legendre.leggauss(256)
+    _, te, s, L, ok, branch = fi.forward_state_leg(ho, hp, th)
     fi.QUAD_NODES = 24
     fi._QUAD_X, fi._QUAD_W = np.polynomial.legendre.leggauss(24)
-    dte_urad = (legs[128]["te"] - te_exact) * np.pi / 180.0 * 1e6      # urad
-    pos_equiv_m = np.abs(dte_urad * 1e-6) * s_ex                       # direction x path
+    te_exact = rec["end_local_zenith_deg"].astype(float)[idx]
 
     def masked(a):
-        a = np.asarray(a, float)
-        return np.where(valid, a, np.nan)
+        return np.where(valid, np.asarray(a, float), np.nan)
 
-    inv128 = "Forward inversion (leg 128 nodes):"
-    inv256 = "Forward inversion (leg 256 nodes):"
-    if "--arrival" in sys.argv:
-        _arrival_figure(ns, d, legs, x, z, ho, hp, th, te_exact, s_ex, L_ex)
-        return
-    # `table_note`/`extra` carry the gate verdict onto the panels themselves, so the figure cannot
-    # be read as "both pass" or "both fail": these are the per-photon counts of the 98 499.
-    rows = [
-        ("path length", "m", PATH_TOL_M, inv128, np.abs(legs[128]["s"] - s_ex),
-         masked(np.abs(d["table_ds_m"])), "m5b_row_path.png",
-         " [gate |ds| <= 1 cm to 200 km: 0 fails]",
-         " [gate |ds| <= 1 cm to 200 km: 2 434 fails]", "", ""),
-        ("optical path", "m", OPT_TOL_M, inv128, np.abs(legs[128]["L"] - L_ex),
-         masked(np.abs(d["table_dL_m"])), "m5b_row_optical.png",
-         " [6 fails of 98 499, all s > 200 km]",
-         " [gate: L_opt <= 3 cm at every photon - 495 fails]", "", ""),
-        ("optical path", "m", OPT_TOL_M, inv256, np.abs(legs[256]["L"] - L_ex),
-         masked(np.abs(d["table_dL_m"])), "m5b_row_optical256.png",
-         " [passes the gate: 0 fails]", " [gate: L_opt <= 3 cm at every photon - 495 fails]",
-         "", ""),
-        ("direction", "urad", ZEN_TOL_URAD, inv128, np.abs(dte_urad),
-         masked(np.abs(d["table_ddir_urad"])), "m5b_row_direction.png",
-         " [local zenith at the emission point]", " [interpolated Phi]",
-         "direction is NOT solved:\n  theta_emit = atan2(p, sqrt(du (2p+du)))\n"
-         "  node-independent: 24 = 128 = 256 nodes, bit-identical\n"
-         "  2.2e-3 urad = spline-vs-tracer residual, not quadrature",
-         "exactly 0 on 79 981 of 98 499 photons,\n  up to 43.3 urad where the Phi interpolation shows\n"
-         "  (the leg has no counterpart to this error)"),
-        ("position", "m", POS_TOL_M, inv128, pos_equiv_m,
-         masked(np.abs(d["table_dE_m"])), "m5b_row_position.png",
-         " [s*dtheta_emit: a direction diagnostic, NOT a reconstruction]",
-         " [reconstruction; gate dropped (Q2) - 1 cm is a reference, not a gate]",
-         "the emission position is an INPUT\n  this panel is s x delta_theta, max 5.4e-5 m\n"
-         "  (it inherits the direction row's exactness)",
-         "reconstructed from the interpolated field:\n  10 708 photons over 1 cm, max 281 m\n"
-         "  (near-vertical rays)"),
-    ]
+    sin_th = np.sin(np.deg2rad(th))
+    u_p, _ = fi._u_and_uprime(hp)
 
-    paths = []
-    for quantity, unit, tol, inv_label, e_inv, e_tab, fname, extra, tnote, itxt, ttxt in rows:
-        e_inv = np.asarray(e_inv, float)
-        e_tab = np.asarray(e_tab, float)
-        both = np.isfinite(e_inv) & np.isfinite(e_tab) & (e_inv > 0) & (e_tab > 0)
-        win = int(np.sum(e_inv[both] < e_tab[both]))
-        print("%-13s tol %-6g %-4s | photons compared %4d | inversion better on %4d (%.1f%%)"
-              % (quantity, tol, unit, int(both.sum()), win, 100.0 * win / max(int(both.sum()), 1)))
-        paths.append(_row(ns, x, z, e_inv, e_tab, quantity, unit, tol, inv_label, fname, extra,
-                          table_note=tnote, inv_text=itxt, tab_text=ttxt))
+    def _to_arrival(th_emit_deg):
+        """Arrival zenith from an emission zenith: sin(theta_obs) = p / u(h_obs), arithmetic."""
+        t = fi.theta_from_invariant(ho, u_p * np.sin(np.deg2rad(th_emit_deg)))
+        return np.where(th > 90.0, 180.0 - t, t)      # turned rays: the branch is 180 - it
 
-    _compose(paths, OUT_PNG)
+    inv = "Forward inversion (leg 256 nodes):"
+    ds = np.abs(s - s_ex)
+    dL = np.abs(L - L_ex)
+    ds_tab = masked(np.abs(d["table_ds_m"]))
+    dL_tab = masked(np.abs(d["table_dL_m"]))
+
+    # 1 - arrival direction: each method's OWN direction output, through the invariant
+    dd = np.abs(np.asarray(d["table_ddir_urad"], float)) * 1e-6 * 180.0 / np.pi
+    worst = [np.abs(_to_arrival(te_exact + sgn * dd) - th) * np.pi / 180.0 * 1e6
+             for sgn in (1.0, -1.0)]
+    _one_row(ns, x, z, np.abs(_to_arrival(te) - th) * np.pi / 180.0 * 1e6,
+             masked(np.maximum(worst[0], worst[1])),
+             "arrival direction", "urad", "m5b_direction.png", inv,
+             " [leg's own direction through the invariant]",
+             " [the table's own returned direction]",
+             "theta_obs = 180 - arcsin(p / u(h_obs))" + NL
+             + "  arithmetic from the photon's own direction, so" + NL
+             + "  this panel is the record's own round-trip",
+             "the table's OWN direction output transported" + NL
+             + "  by the invariant.  Production does not use it" + NL
+             + "  (the photon's direction is an input).")
+
+    # 2 - arrival position: the part of the path error that crosses the detector plane
+    _one_row(ns, x, z, ds * sin_th, ds_tab * sin_th,
+             "arrival position on the detector plane", "m", "m5b_position.png", inv,
+             " [= |ds| x sin(theta_obs)]", " [the table's own |ds|, same projection]",
+             "the part of the path error that moves the" + NL
+             + "  photon ACROSS the detector plane; the" + NL
+             + "  |ds| x cos(theta_obs) part arrives early/late",
+             "")
+
+    # 3 - arrival time
+    _one_row(ns, x, z, dL / C_M_PER_NS, dL_tab / C_M_PER_NS,
+             "arrival time", "ns", "m5b_timing.png", inv,
+             " [= |dL_opt| / c]", " [the table's |dL_opt| / c]",
+             "c = 0.2998 m/ns;  3 cm of path = 0.1 ns", "")
+
+    # 4 - geometric path
+    _one_row(ns, x, z, ds, ds_tab, "geometric path", "m", "m5b_path.png", inv,
+             " [how far the photon travelled]", " [the table's |ds|]", "", "")
+
+    # 5 - optical path
+    _one_row(ns, x, z, dL, dL_tab, "optical path", "m", "m5b_optical_path.png", inv,
+             " [the optical path the photon travelled]", " [the table's |dL_opt|]", "", "")
+
+    # 6 - the lookup cost with the table REUSED (steady state), which is what a table is for
+    us = np.asarray(d["leg_us_per_photon"], float)
+    nodes = [int(v) for v in d["leg_nodes"]]
+    i256 = nodes.index(256) if 256 in nodes else len(nodes) - 1
+    steady = _bench()
+    if steady is None:
+        print("no results/M5b_lookup_bench.csv: run scripts/m5b_lookup_bench.py, then re-render "
+              "for the cost figure")
+    else:
+        first = float(np.median(d["table_lookup_us"]))
+        _one_row(ns, x, z, np.full(x.size, us[i256]), np.full(x.size, steady),
+                 "lookup time, table reused", "us", "m5b_lookup_steady.png",
+                 "Forward inversion (leg 256 nodes):",
+                 " [flat: the leg's cost is geometry-independent]",
+                 " [steady-state lookup, M5b_lookup_bench.csv]",
+                 "the table built ONCE and reused, which is how" + NL
+                 + "  a table is used.  The first lookup on a fresh" + NL
+                 + "  table costs %.0f us (%.2fx this leg)." % (first, us[i256] / first),
+                 "the table built ONCE and reused.  One build per" + NL
+                 + "  photon is this benchmark's protocol, not usage:" + NL
+                 + "  production caches one build (0.449 us/photon in C++).",
+                 strip_error=True)
 
 
 if __name__ == "__main__":

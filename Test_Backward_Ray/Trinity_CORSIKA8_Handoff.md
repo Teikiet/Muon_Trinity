@@ -56,8 +56,13 @@ is now:
   at the floor **by construction** — `theta_emit = atan2(p, sqrt(du (2p+du)))` is algebraic and
   bit-identical at 24 / 128 / 256 nodes while `s` moves 16.86 m over the same ladder — so the
   direction and position panels now carry an in-panel box explaining it instead of looking like a
-  plotting bug.  The time figure is likewise plotted as `t / 0.449 us` (× the production table,
-  `--time-us` for raw microseconds), because every timing here is numpy/Python.
+  plotting bug.  The figures are now **six standalone files** (`plot/m5b_{direction,position,timing,
+  path,optical_path,lookup_steady}.png`, one 3-panel row each, leg = 256 nodes throughout, colour bar
+  spanning the data with no tolerance marker/contour, titles 11 pt / notes 9 pt), drawn from
+  `random_photons_numba_with_returns.npz` (105 000 = 100 000 base + 5 000 returning, 103 499 in the
+  plane); the cost figure uses the **reused** table (154.8 us, `scripts/m5b_lookup_bench.py`) because
+  the per-photon build is a benchmark protocol, not usage.  Rendered on CHPC via
+  `slurm/m5b_plots.sbatch`.
 * **The M5 "8.7 mm" was an artifact of the inverse.**  Given the same θ — the production shape,
   which is what the C++ asks — the M5 default of 24 quadrature nodes is **16.79 m** off at the
   worst photon; 128 nodes give 45.8 mm; **256 nodes give 1.65 mm and are the only setting that
@@ -93,8 +98,10 @@ is now:
   and guarded by a test), `tbr/backward_table_numba.py` (the compiled per-node quadrature for both
   branches, 1366× measured, machine-epsilon against the Python build), `scripts/m5b_headtohead.py`,
   `scripts/m5b_table_map.py` + `scripts/m5b_plot_map.py` (the two figures, drawn by the notebook's
-  own error-map cell), `scripts/m5b_stage_h.py`, `slurm/m5b_{headtohead,table_map}.sbatch`,
-  `results/{M5b_headtohead.csv,M5b_stage_h.csv}`, `plot/m5b_*.png`, `tests/test_m5b_*.py`.
+  own error-map cell), `scripts/m5b_stage_h.py`, `scripts/m5b_lookup_bench.py`,
+  `slurm/m5b_{headtohead,table_map}.sbatch`,
+  `results/{M5b_headtohead.csv,M5b_stage_h.csv,M5b_lookup_bench.csv}`, `plot/m5b_*.png`,
+  `tests/test_m5b_*.py`.
   Suite: **142 passed, 5 skipped** (the pre-existing C++-dump skips).  The 13.6 MB per-photon npz
   and the 12 MB map npz live on scratch (`$SCRATCH/tbr/M5b_{headtohead,table_vs_inversion}.npz`),
   not in git.
