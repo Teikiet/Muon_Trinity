@@ -3346,3 +3346,48 @@ detector-plane calculation to be faster on every paired sample.
 Only these sampled angles, heights, wavelengths, and aperture offsets
 are qualified by the map.
 
+### Completed scan on CHPC
+
+Slurm step `33341378.28` on `kp363` traced **43,198 reachable rays**
+across **4,857 reachable cells** of the 8,484-cell grid.
+
+| Routing result | Cells | Sampled rays |
+|---|---:|---:|
+| M4 met all limits and was faster on every matched sample | 3,508 | 31,534 |
+| M5 passed where M4 had a coverage gap | 1,258 | 10,845 |
+| M5 passed where M4 failed an accuracy or aperture check | 91 | 819 |
+| No reachable sample | 3,627 | 0 |
+
+M5 matched every aperture decision and met all four error limits
+on all 43,198 rays. Its maximum errors were **2.56 mm** in impact,
+**5.59e-7°** in direction, **2.56 mm** in geometric travel path,
+**0.00855 ns** in arrival time, **0.0000169%** in relative optical depth,
+and **0.00000294 percentage points** in absorption probability.
+Among the 33,737 rays M4 answered, 761 exceeded the impact limit,
+99 exceeded the timing limit, and 40 changed the aperture decision.
+All answered M4 rays met the direction and optical-depth limits.
+These per-ray counts can overlap.
+
+M4 qualified in **72.2% of reachable tested cells**. In those cells the
+median of the per-cell median end-to-end speedups was **6.72×**.
+The corresponding median cell times were 0.468 ms for the cached M4
+sphere lookup, 4.64 ms for M4 through the plane, and 31.7 ms for M5
+through the plane. These are warmed scalar Python CPU timings, and the
+grid is deliberately denser at the horizon. Production throughput
+requires a workload-weighted C++ benchmark.
+
+The qualified band is broad at many heights. For example, at 50 km
+M4 qualified at the sampled points from **7°–89.8°** and
+**90.2°–91.6°**. The **89.9°–90.1°** samples at that height use M5
+because M4 cannot serve every plane ray there. The tested heights
+between the 2.9 km lower table edge and the 3.5 km upper table edge
+also use M5. At 250 m and 2.9 km, M4 qualified at all sampled angles
+from **91.7° to 100°**. At high production altitudes, the low-zenith
+strip goes to M5 due to M4 accuracy failures.
+
+The eight `hybrid_*.png` files are in `plot/`, with
+`hybrid_routing.png` showing the combined rule. The cell summary is
+`results/Telescope_hybrid_cells.csv` and the per-ray archive is
+`$SCRATCH/tbr/Telescope_hybrid_scan.npz`. The scan and the 168-passed,
+5-skipped regression run used CHPC compute nodes.
+

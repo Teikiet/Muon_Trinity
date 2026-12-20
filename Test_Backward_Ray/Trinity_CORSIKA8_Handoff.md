@@ -1,5 +1,14 @@
 # Trinity_CORSIKA8_Handoff.md — session handoff: M5, the forward inversion
 
+**M4 / M5 hybrid scan.** The fixed C8 aperture scan covered 202
+pointings from 0° to 100°, 42 emission heights from 25 m to 119.9 km,
+three wavelengths, and three aperture offsets. Of 4,857 reachable
+cells, 3,508 met all four M4 accuracy limits and were faster through
+the plane in warm scalar Python timing. M5 met the limits and matched
+the aperture decisions on all 43,198 reachable samples. See
+`plot/hybrid_routing.png`, `results/Telescope_hybrid_cells.csv`, and
+`Result.md` for the sampled routing ranges and timing scope.
+
 **Fixed C8 telescope benchmark.** `scripts/c8_telescope_benchmark.py`
 generates a shared random record on a configured telescope plane,
 including near-rim hits and misses and rays that never cross the plane.

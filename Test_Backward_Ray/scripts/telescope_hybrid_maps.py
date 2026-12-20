@@ -130,14 +130,17 @@ def panel_figure(ns, fields, titles, quantity, unit, path, reachable, counts, no
             shown = np.where(np.isfinite(value), np.maximum(value, norm.vmin), np.nan)
             ns["_draw_map"](ax, shown, counts, reachable, "turbo", norm)
             format_axes(ax, f"{titles[i]} · {'85°–96°' if j else '0°–100°'}", bool(j), y_edges)
-        ns["_make_log_colorbar"](
-            fig, list(axes[i]), norm, "turbo", "M5 / M4 (×)" if ratio else unit,
-            1.0 if ratio else gate, "equal time" if ratio else
-            (None if gate is None else f"limit {gate:g}"))
+        cbar = ns["_make_log_colorbar"](
+            fig, list(axes[i]), norm, "turbo", "M5 / M4 (×)" if ratio else unit)
+        marker = 1.0 if ratio else gate
+        if marker is not None:
+            cbar.ax.axhline(marker, color="black", linewidth=1.8)
+    if gate is not None:
+        quantity += f" (limit {gate:g} {unit})"
     fig.suptitle(quantity, fontsize=15)
     fig.legend(handles=[
         Patch(facecolor="#bdbdbd", label="No reachable ray in the tested cell"),
-        Patch(facecolor="black", label="No answer or matched timing"),
+        Patch(facecolor="black", label="Answer or timing unavailable"),
         Patch(facecolor="white", edgecolor="0.5", label=notes),
     ], loc="outside lower center", fontsize=8, ncol=3)
     fig.savefig(path, dpi=150)
