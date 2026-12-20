@@ -1,0 +1,16 @@
+metric,value
+stored_256_max_abs_optical_m,0.015387485327664763
+stored_256_optical_failures_3cm,0
+canonical_rows,105000
+canonical_reached,105000
+exact_rows,100000
+exact_reached,100000
+canonical_plane_rows,103499
+exact_plane_rows,98499
+canonical_plane_base_rows,98499
+canonical_plane_added_rows,5000
+map_rows,103499
+canonical_indices_match_map,1
+base_indices_match_exact,1
+canonical_distinct_obs_heights,105000
+exact_distinct_obs_heights,100000

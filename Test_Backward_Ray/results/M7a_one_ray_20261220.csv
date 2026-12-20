@@ -1,0 +1,2 @@
+record,row,observation_altitude_m,emission_altitude_km,sight_zenith_deg,record_path_km,c8_status,reference_status,outcome,plane_impact_error_m,optical_path_error_m,extension_m,continuation_impact_delta_m,continuation_optical_delta_m
+random_photons_numba_with_returns.npz,41670,3081.540456313826,7.805206683274958,89.89986172998773,250.32149970080584,hit,hit,pass,0.0011116804770143693,-0.000289104733383283,0.6360968593152365,3.725297976795626e-09,-3.3306690738754696e-16

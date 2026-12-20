@@ -3444,6 +3444,104 @@ speed claim follows from this check.
 The regression suite was rerun in this compute job after these changes:
 `168 passed, 5 skipped` in 80.62 s. The two copied headers match the active
 fork files byte for byte. Within `Test_Backward_Ray`, `Plan.md` and `Result.md`
-were already modified at handoff; the standalone sources, scripts, and three
-CSV records are new and untracked. Changes elsewhere in the repository were
-already present and were left untouched.
+were already modified at that handoff; the standalone sources, scripts, and
+three CSV records were new and untracked at that time. They were subsequently
+committed in `295b15a`. Changes elsewhere in the repository were already
+present and were left untouched.
+
+### M7a follow-up — provenance and preliminary profile diagnostics, 2026-12-20
+
+Code base: `295b15a0e3e6fb8a82b0fb4f1aa6910c60cf54bc`. All new
+measurements below were run on CHPC node `kp375` in job `33401233`.
+
+**Record identity.** `scripts/m7_record_provenance.py` used
+`random_photons_numba_with_returns.npz`, `random_photons_exact.npz`, and
+`/scratch/general/vast/u1520754/tbr/M5b_table_vs_inversion_numawr.npz`;
+[its output](results/M7_record_provenance_20261220.csv) confirms that the
+105,000-row canonical record contains 103,499 rows in the plotted plane,
+whose indices match the map exactly. The exact record contains 100,000 rows;
+98,499 are inside the same plane. Those 98,499 indices match the canonical
+base indices; the remaining 5,000 plane rows are the added canonical samples.
+The cut is `1.6 <= end_h_km <= 119.9` and
+`1 <= end_x_meridian_km <= 2000`. Both records' `reached` flags are true
+for all their respective rows. The canonical record has 105,000 distinct
+observation heights. The exact file is therefore not itself a 98,499-row
+file, and the 98,499 count must not be used as its full-file size.
+
+**Conflict with the new handoff.** It says the 256-node baseline on this
+103,499-row subset had never been run. The existing M5b accounting above
+records such a run. Reading the existing map's `leg_dL_m` and `leg_nodes`
+in this session gave maximum absolute error `0.015387485327664763 m` and
+zero errors above 0.03 m for that subset. This is an inspection of stored
+results, not a new 256-node run. The new handoff's 1.5 cm graded-layout
+acceptance is stricter than the existing 3 cm gate. The handoff also calls
+ExactTracer DOPRI5: `tbr/exact_tracer.py` uses RK4, while
+`ref/dp5_ref.cpp` is the separate Dormand–Prince reference. The current C8
+header has an inward block for emission below the observer; nevertheless,
+the requested M7 route excludes sight zeniths above 90 degrees. These
+distinctions do not change the requested routing decision.
+
+**Sampled refractivity comparison.** `scripts/m7a_profile_compare.py` used
+`atmprof6.dat` (SHA-256
+`a8dd36d0036bfd474bc271393d2b7710f015fd4ab9440463df2d17c547390f9e`)
+and the bench primary model, comparing the smooth spline with the C8
+10 m log-linear model through the bench's C++-matching RI implementation.
+At 36,000 sampled heights, including cell sides and model endpoints,
+the largest sampled `|Δn|` was `9.9999579516810827e-11` at 119,990 m;
+the largest sampled `|Δ(dn/dh)|` was `2.7090341746026375e-08 /m` at
+0 m, where the primary clamps its derivative and the C8 RI helper returns
+the first-cell slope. These are sampled maxima, not rigorous full-domain
+bounds. See [sample CSV](results/M7a_profile_sample_20261220.csv).
+
+For six selected rows of `random_photons_numba_with_returns.npz`, the same
+script traced each launch to its recorded arrival plane with SciPy RK45
+(Dormand–Prince 5(4)) on each model. For row 41670, the landing difference
+was 0.006364270520367721 m with `rtol=2e-12`, `atol=2e-10`, and maximum
+step 1000 m; it was 0.0017357187778990145 m at `2e-13`, `2e-11`, 500 m,
+and 0.0003442210746451164 m at `2.3e-14`, `2e-12`, 250 m. The
+[initial](results/M7a_profile_rays_20261220.csv),
+[tight](results/M7a_profile_rays_tight_20261220.csv), and
+[tighter](results/M7a_profile_rays_tighter_20261220.csv) CSVs include
+all selected rows. The result is **not converged** and does not isolate the
+physical resampling effect. No continuous-error bound is established.
+
+**One matched-sphere diagnostic.** `scripts/m7a_one_ray.py` used the same
+record's row 41670, the primary profile exported by
+`scripts/m7a_export_profile.py`, the unmodified standalone C8 driver
+compiled with GCC 8.5.0 `-O3 -std=c++17`, and a primary-model DOPRI5 plane
+reference. The observation altitude is 3081.540456313826 m. C8 and the
+reference both answered; the measured plane-impact difference was
+0.0011116804770143693 m and the signed optical-path difference was
+-0.000289104733383283 m. Straight continuation was 0.6360968593152365 m;
+a separate DOPRI5 continuation from the C8 sphere state differed by
+3.725297976795626e-09 m in landing position and
+-3.3306690738754696e-16 m in optical path for this ray.
+[Diagnostic CSV](results/M7a_one_ray_20261220.csv). This single answered
+ray is below the 3 cm threshold; it does not establish gate A for either
+record or bound the unconverged profile effect.
+
+**Open questions and remaining work.** Full matched-geometry C8 runs,
+pass/fail/refusal counts and gate A: **NOT RUN**. Every observation height
+is distinct, while the shipped table is built for a single sphere, so the
+existing wrapper would rebuild a table for each ray. Inside the sandbox,
+`sinfo` reports `Invalid user for SlurmUser slurm` and scratch is read-only;
+an escalated `sinfo` invocation successfully listed the CHPC partitions.
+Converge the profile-only reference and implement a full-run harness and
+a viable compute-node scheduling/build strategy before interpreting the
+full comparison. M7c, the cull dataset, M7b and M7d: **NOT RUN**,
+because M7a and gate A are unfinished and the requested stage order applies.
+
+Further refinement of the same profile-only diagnostic, using the same
+script and record on 2026-12-20, gave a row-41670 landing difference of
+`2.0408102835725743e-05 m` with a 10 m maximum step and
+`3.1394000647063245e-05 m` with a 5 m maximum step, both with
+`rtol=2e-13` and `atol=2e-11`. See the
+[10 m](results/M7a_profile_rays_step10_20261220.csv) and
+[5 m](results/M7a_profile_rays_step5_20261220.csv) per-ray records.
+Their difference remains visible; these are diagnostic estimates, not a
+rigorous bound on the profile effect or a replacement for the full gate.
+
+The regression suite was rerun on 2026-12-20 on `kp375` after the new
+scripts were written: **168 passed, 5 skipped, 0 failed**. The new request
+also permits M7c in parallel with M7a but requires stage order and stop gates;
+this follow-up applies the conservative stage order and has not run M7c.
