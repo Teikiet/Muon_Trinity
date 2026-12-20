@@ -3391,3 +3391,59 @@ The eight `hybrid_*.png` files are in `plot/`, with
 `$SCRATCH/tbr/Telescope_hybrid_scan.npz`. The scan and the 168-passed,
 5-skipped regression run used CHPC compute nodes.
 
+## M7 — M4 cull, C8 transport, and M5 fallback
+
+**In progress as of 2026-12-20.** See
+[M7 in Plan.md](Plan.md#m7--m4-cull-c8-transport-and-m5-fallback).
+The C8-on-Trinity comparison, M4 upgrade, graded M5 layout,
+cull-safety test, and end-to-end speed benchmark remain to be run.
+The 2026-12-19 M4/M5 routing scan above is the historical comparison.
+
+| Subtask | Results to record | Status |
+|---|---|---|
+| M7a | Fork header revision, standalone wrapper, synthetic 4.2 mm reproduction, and matched atmosphere inputs | In progress: synthetic reproduction and profile smoke checks complete; matched geometry validation pending |
+| M7b | M4_old and M4_new worst errors by region from the N and 2N builds, with cull-margin evidence | Pending |
+| M7c | Graded layouts against the 256-node M5 baseline on the 103,499-photon M5b gate sample | Pending |
+| M7d | Plane accuracy and refusals for C8, M4_old, M4_new, and M5 on the canonical 105,000-photon record and the separate 98,499-photon exact cross-check | Pending |
+| M7d | Realistic Trinity hit/miss cull confusion matrices, δ scan, and cull fractions by segment and photon | Pending |
+| M7d | End-to-end runtime and M5 fallback share by zenith against pure 256-node M5, with language and build recorded | Pending |
+
+The binding gate is **`|δL_opt| ≤ 3 cm` at every distance**. Acceptance
+also requires **zero false cull rejections** and a **measured speedup at
+every tested zenith**. Record dated run provenance, test-suite totals,
+and repository status with the eventual results.
+
+
+### M7a preliminary standalone C8, 2026-12-20
+
+On CHPC compute node `kp375`, Slurm job `33401233`, GCC 8.5.0,
+`-O3 -std=c++17`, the copied active fork header reproduced the independent
+2 m RK4 reference test: **4.2472857 mm** worst sphere-impact error and
+**0.0150668 ns** maximum time error. Of 400 seeded rays, 366 were hits and
+34 were refused as grazing; there were no reference failures. The worst ray
+had `h=81626.3159286102 m`, `mu=0.00021193692022695242`; the accepted input
+hash was `afd1dfd1951587e9`. The [per-ray record](results/M7a_synthetic_20261220.csv)
+includes the refusals. The C8 accuracy statement applies only to its answered
+rays and is a sphere-impact result, not the M7d plane or optical-path gate.
+
+The [standalone copy and driver](c8_standalone/README.md) record the fork
+revision and header hashes, expose all C8 result fields and refusal statuses,
+and use the bench's primary and production profiles. A fixed 3 km sphere
+smoke check with the same 100 recorded launch vectors yielded 97 hits, one
+grazing refusal and two beyond-critical refusals for each profile
+([primary](results/M7a_primary_smoke_20261220.csv),
+[production](results/M7a_production_smoke_20261220.csv)). The input records
+have varying observation altitudes: these results establish connectivity only,
+not matched-geometry accuracy. The primary spline is sampled to the C8 10 m
+log-linear grid; its between-node values, derivatives, and above-grid policy
+are not identical to the smooth primary reference. Exact geometry, profile
+approximation error, plane continuation, and full-sample comparisons remain
+open. M7b–M7d remain pending; no cull safety, strict 3 cm, or end-to-end
+speed claim follows from this check.
+
+The regression suite was rerun in this compute job after these changes:
+`168 passed, 5 skipped` in 80.62 s. The two copied headers match the active
+fork files byte for byte. Within `Test_Backward_Ray`, `Plan.md` and `Result.md`
+were already modified at handoff; the standalone sources, scripts, and three
+CSV records are new and untracked. Changes elsewhere in the repository were
+already present and were left untouched.

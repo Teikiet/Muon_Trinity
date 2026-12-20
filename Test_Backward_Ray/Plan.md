@@ -4,14 +4,24 @@ Living plan for the standalone backward-ray-table test.  `Result.md` holds the
 measured numbers per milestone; this file holds the design, the decisions and
 the status.  Both are written for the reviewer and for the GitHub-side agent.
 
+**Revision 2026-12-20.** [M7](#m7--m4-cull-c8-transport-and-m5-fallback)
+supersedes the M5-only transport proposal. M4 returns as the conservative
+cull, the fork's C8 curved-ray table is the default precise transport, and
+M5 is the final fallback. The earlier M4 and M5 plans and measurements
+remain in this file as history. [Q5](#reviewer-questions-and-q5-decision)
+is closed with a strict 3 cm optical-path error limit at every distance.
+
 ## 0. Ground rules
 
-* Never link against CORSIKA 8.  The C++ is read and transcribed; the only
-  contact is running the installed `muon_cherenkov_3d` and reading text it
-  writes (e.g. `CHER_DUMP_TABLE`).
+* Never link against CORSIKA 8. The standalone bench uses read-only source
+  inspection and text diagnostics from the installed `muon_cherenkov_3d`.
+  The M7a standalone-copy exception is described below.
 * Until M2: Python 3 + numpy/scipy/numba.  If speed forces it, port only the
   tracer to a single-file `g++ -O3` program — still no CORSIKA build.
 * Nothing under `corsika/` is modified.
+* M7a may copy the active curved-ray header from the fork into this
+  standalone bench and adapt the copy to the bench atmosphere interface.
+  The copied table runs without linking to or building the CORSIKA framework.
 * Commit after each milestone, tag `TBR-M<n>`, and put the headline numbers in
   the commit message.  Large arrays go to `$SCRATCH`, never to git.
 
@@ -215,6 +225,8 @@ each milestone are in `Result.md` and in the tag's commit message.
 
 
 ## M4b update — interpolation and branch selection
+
+**Historical route.** See the 2026-12-20 revision above for M4's role in M7.
 
 **Revision note (M5 — see the M5 section at the end of this file).**  Everything from
 here to `### M4f` is retained as the accuracy reference for the *table* formulation.
@@ -585,6 +597,9 @@ running a binning replay. The instrumentation proposal remains unapproved.
 
 ## M5 — forward inversion, and the revised route to CORSIKA 8
 
+**Historical route.** This section records the M5-only proposal and its
+validation. The 2026-12-20 M7 revision governs transport selection.
+
 Status: method validated (`Result.md M5`).  The C++ port is **proposed, not
 approved**; no code under `corsika/` has been touched.
 
@@ -794,11 +809,13 @@ production heights, wavelengths, and aperture offsets.
 | M5e | shower-level telescope-plane crossing | **Passed standalone replay.** All 6,229 recorded CORSIKA bunches and 768 shifted-plane controls agreed with the Cartesian reference on crossings and 15 m aperture decisions. Worst impact differences were 2.77 µm and 0.149 mm, respectively. See Result.md §M5e for coverage and the near-parallel guard. |
 | M5f | extinction on: τ to 1 %, the group optical path, the perigee sum rule | **Passed at 400 nm** on all 105,000 canonical geometries. Zero τ or group-path failures. Worst relative τ error 3.96e-7 and worst group-path error 15.44 mm. The sum check passed on all 5,001 returning trajectories. See Result.md §M5f. |
 
-### Open questions for the reviewer
+### Reviewer questions and Q5 decision
 
-**All four were answered on 2026-12-17; the answers and their consequences are recorded under
-*Reviewer decisions* above.  A fifth, Q5, was raised later by the whole-record M5b map and is still
-open.**  The four original questions are kept verbatim for provenance:
+The Q5 contingency in the historical M5b milestone row is resolved by
+the dated decision below.
+
+**All four were answered on 2026-12-17.** Their answers and consequences are
+under *Reviewer decisions* above. The four original questions are kept for provenance:
 
 1. Does the production C++ need the sight zenith θ at all, or only `s`, `L_opt` and
    the arrival time?  Only θ is expensive.
@@ -807,17 +824,215 @@ open.**  The four original questions are kept verbatim for provenance:
 3. Is `L_opt` needed at centimetre level, or only `τ` to ≈1 %?
 4. Approve the compiled port (numba first; C++ only if it must live in the C++ side)?
 
-**Q5 (new, raised by the whole-record M5b map, 2026-12-17; not yet answered).**  Does the
-`L_opt ≤ 3 cm` gate carry the same `s ≤ 200 km` qualifier that decision 2 attached to the geometric
-`s` tolerance?  It is the only thing that decides the **128-node** leg: 0 failures inside 200 km
-(pass) versus 6 failures beyond it (fail, max 45.8 mm, all at `s` = 1 160–1 213 km).  The 256-node
-leg passes under either reading and the table fails under either reading (all 495 of its failures are
-at `s ≤ 37 km`), so the *inversion-versus-table* verdict does not depend on the answer — only the
-node budget quoted for the production shape does (128 nodes ≈ 103 µs versus 256 ≈ 205 µs in numpy).
-**M5c decides which reading is binding.**
+**Q5, decided 2026-12-20. Strict reading.** The absolute optical-path error
+`|δL_opt| ≤ 3 cm` applies to every transported photon at every distance,
+including `s > 200 km`. Passing only up to 200 km fails this gate. The
+200 km qualifier belongs to the separate geometric-path criterion in Q2.
+The historical 128-node result on the 98,499-photon exact subset had
+zero failures inside 200 km and six beyond it, with a maximum of 45.8 mm.
+Under Q5 that configuration fails. M7c may try 128 nodes for
+`s ≤ 200 km` purely to save runtime, subject to the same 3 cm limit at
+every photon.
 
 ### Revision note on the M4 sections
 
 `## M4b update` … `### M4f` are retained as the **accuracy reference** for the table
 formulation.  They are no longer the implementation route; that is M5.  Nothing in
 the M4 sections is withdrawn as a measurement.
+
+## M7 — M4 cull, C8 transport, and M5 fallback
+
+**Planned on 2026-12-20.** M7a is in progress; M7b–M7d are pending.
+The [result section](Result.md#m7--m4-cull-c8-transport-and-m5-fallback)
+records the preliminary synthetic reproduction and profile smoke checks.
+
+### M7 scope and method roles
+
+**C8** means the active `corsika/corsika/modules/cherenkov/CurvedRayTable.hpp`
+in the [Muon_Trinity fork](https://github.com/Teikiet/Muon_Trinity), used
+by the Cherenkov tracing path in `corsika/applications/muon_cherenkov_3d.cpp`.
+Only this fork table is in scope for the standalone copy. The standalone
+bench uses its own atmosphere interface and requires no CORSIKA
+framework build or upstream KIT source.
+
+- **C8 forward lookup.** The photon emission position and launch
+  direction determine the refracted impact on the observation sphere and
+  the path and timing to it. The previously reported integrated C++
+  `traceCurvedGround` table route took **0.449 µs per photon** in its
+  benchmark. This is a historical sphere-route measurement. M7d measures
+  the complete route to the telescope plane.
+- **C8 representation.** It stores residuals relative to an analytic
+  straight reference and interpolates them with bicubic Hermite using
+  derivatives. The roughly ninefold theoretical error-bound comparison
+  with four-point cubic Lagrange is a motivation under the assumptions
+  of the comparison, rather than an expected numerical result for these
+  photons. The table supports opt-in caching and reports refusals,
+  including `Upgoing`, `BeyondCritical`, and `Grazing`. M7 sends
+  returning and sight-zenith `> 90°` cases outside its admitted route
+  to M5.
+- **M4 backward lookup.** M4 stores full values using the ray invariant
+  `p`, Chebyshev nodes in `cos θ`, a
+  `√(cos θ − cos_limit)` grazing transform, and four-point Lagrange
+  interpolation. Connecting an emitter and telescope requires solving
+  for the launch direction and checking all physical roots. The
+  estimate of 10–50 lookups per solve is unbenchmarked. M4's branch and
+  reachability work belongs in the cull. A forward C8 lookup supplies the
+  transport for a given launch and does not by itself solve the
+  emitter-to-telescope reachability problem.
+- **Validation baseline.** The C8 documentation reports **4.2 mm**
+  worst impact error for the strict synthetic exponential-atmosphere
+  grid against an independent RK4 reference
+  (`corsika/applications/README_CHERENKOV.md`, §13.2, and
+  `tests/modules/testCherenkovCurvedRayTable.cpp`). The matched
+  C8-on-Trinity, two-profile, M2-validated ExactTracer/DOPRI5 comparison
+  under the strict 3 cm gate is pending in M7d.
+
+Evaluate forward landing and timing at the same telescope plane against
+the same reference. Backward root error and forward landing error are
+different observables. Record C8 refusals by reason and route them to M5.
+A C8 transport failure means it answered with `|δL_opt| > 3 cm`.
+Refusals consume fallback time and enter the coverage counts. An
+out-of-tolerance answer enters the accuracy failure count.
+
+### M7 target pipeline
+
+1. **M4 cull.** First test whether an entire track segment's Cherenkov
+   cone can reach the telescope, then test individual photons in
+   surviving segments. Account for all physically possible branches,
+   including returning rays and both roots where they exist. Reject a
+   segment or photon only if no physical path exists, or if every
+   possible approach is farther than the aperture radius plus
+   `δ`. Pass on out-of-domain or uncertain inputs, including grazing
+   cases and rays near a fold.
+2. **C8 default transport.** Every cull survivor enters the C8 routing
+   decision first. Use C8's returned plane result as the final answer
+   on an admitted, successful query. Handle the sphere-to-plane
+   continuation as part of the transport route. A fold flag from M4
+   or a sight zenith outside the admitted range is a routing refusal
+   before the C8 lookup. Preserve C8's own refusal statuses separately.
+3. **M5 final fallback.** Transport C8 refusals, including preclassified
+   folds, grazing/returning cases outside the C8 route and the
+   `> 90°` cases specified above. Choose the node layout by distance
+   and geometry under the strict Q5 limit (M7c).
+
+The cull is **one-sided**. A false rejection loses a reference aperture
+hit. A false accept sends a reference miss onward and costs runtime.
+The cull set must show zero false rejections. Measure and report false
+accepts, plus cull fractions per segment and per photon. The margin
+`δ` is the extra distance added to the aperture radius for the cull.
+It must cover at least the measured worst M4 interpolation error in
+each culled region and is separate from the 3 cm transport limit.
+Use a bound that accounts for launches within the segment cone, all roots,
+and the uncertainty in the closest approach. Pass on cases where that
+bound is unavailable. A smaller `δ` is acceptable only with zero
+false rejections on the test set.
+
+A **fold** is where the landing point reverses its trend as the launch
+angle varies and two launch angles can connect the endpoints. Small
+table errors can strongly perturb the solved angle there. **Grazing**
+rays pass near a horizontal direction at their lowest point or near a
+critical angle. **Returning** rays descend, pass a turning point, and
+rise. M4 must account for them when culling, and M5 handles their
+transport in this route.
+
+### M7 subtasks in order
+
+#### M7a — standalone C8 copy
+
+- Copy the current `CurvedRayTable.hpp` into `Test_Backward_Ray`.
+  Use the active header, leaving the `.preD_*`, `.preVarB_*`, and
+  `.snap_*` snapshots as historical references.
+- Provide a minimal standalone wrapper, using pybind11 or a small C++
+  driver. Expose the lookup outputs and refusal status for every query.
+  Use the same photon inputs and refractive indices as M4 and M5, with
+  separate runs for the primary smooth and production atmosphere models.
+- First reproduce the synthetic exponential RK4 benchmark's **4.2 mm**
+  worst impact as a copy-and-wrapper check. Then connect the copied
+  table to the bench profiles. Trinity validation is the M7d gate.
+- Keep all implementation changes under `Test_Backward_Ray`.
+
+#### M7b — M4 cull-table upgrade
+
+- Preserve the original table as `M4_old`. Build `M4_new` with
+  residual storage relative to the analytic straight path, bicubic
+  Hermite interpolation with exact derivatives, explicit refusal
+  reasons for low-confidence regions, and tables that can be cached
+  and reused across events.
+- Retain backward root finding and returning-ray coverage. Include
+  both physical roots in the safety assessment.
+- Measure worst errors for both versions by ordinary, near-fold,
+  and grazing region, with `N` and `2N` builds for the error estimate.
+  Use these measurements to guide a tighter `δ` and validate the
+  cull in M7d. Report the near-fold region separately because solving
+  for launch angle amplifies errors there. Report an accuracy gain
+  only after measuring it. Earlier improvement projections, including
+  the 0.736 m to mm–cm projection, are withdrawn.
+
+#### M7c — distance-dependent M5 node layout
+
+- Try a graded node layout such as 64/128 → 128 → 256 by path length,
+  with an extra band for grazing or returning rays.
+- Rerun the strict 3 cm gate on the **103,499** photons in the prior
+  M5b plotted-plane gate sample. The measured baseline is 256 nodes
+  everywhere, with zero optical-path gate failures on that sample.
+  If any photon in a region fails under the graded layout, use
+  256 nodes there and verify the revised layout. A 128-node band
+  for `s ≤ 200 km` is eligible only as a runtime saving under Q5.
+
+#### M7d — compare C8, M4_old, M4_new, and M5
+
+**Accuracy.** Run identical inputs and matched atmospheres against the
+M2-validated ExactTracer/DOPRI5 reference. Use the canonical
+**105,000-photon numba record** `random_photons_numba_with_returns.npz`
+for headline figures and counts. Report the **98,499-photon exact
+subset** from `random_photons_exact.npz` as the independent cross-check.
+Keep those counts separate from each other and from the **103,499**
+canonical photons in the earlier M5b plotted-plane gate sample used
+by M7c. For all four variants report worst landing and optical-path
+errors at the telescope plane, count failures of the strict 3 cm
+optical-path gate, group refusals by reason, and report the fraction
+answered. Where M4 is evaluated for transport accuracy, score the
+resulting plane impact against the same forward reference.
+
+**Cull safety.** The canonical back-traced accuracy records are
+conditioned on arrival. They can expose false rejections of reachable
+rays and lack the representative miss population needed to measure
+realistic cull efficiency and false accepts. Build a separate test set
+for both `M4_old` and `M4_new`:
+
+- Use real Trinity track segments and photons sampled uniformly in
+  azimuth on each Cherenkov cone.
+- Label hits and misses with forward ExactTracer tracing through the
+  real telescope plane, aperture radius, and acceptance.
+- Oversample photons within a few `δ` of the aperture edge and near
+  folds or grazing. Cover several shower zeniths, telescope distances,
+  and returning geometries.
+- Report the confusion matrix, segment and photon cull fractions,
+  and a `δ` scan. Require **zero false rejections** and report
+  false accepts as a runtime cost.
+
+**Speed.** Measure end-to-end µs per photon by zenith, including the
+cull, C8 transport, telescope-plane continuation, and the M5 fallback
+share. Report the share routed to M5 at each zenith. Compare with
+**pure M5 at 256 nodes** on the same photons and machine. Compile where
+possible and label every timing with its language and build. Keep
+Python/Numba and C++ benchmarks in separate comparisons.
+
+The [2026-12-19 M4/M5 routing scan](Result.md#detector-plane-scan-for-m4--m5-routing)
+is historical evidence. It found 3,508 cells where M4 qualified and
+was faster, 1,258 M4 coverage gaps, and 91 M4 accuracy or aperture
+failure cells. M7d replaces it as the pipeline qualification because it
+adds C8 and tests cull safety on a realistic hit/miss set.
+
+### M7 acceptance
+
+- **Zero false rejections** on the cull test set.
+- **`|δL_opt| ≤ 3 cm` for every transported photon**, regardless of
+  distance or whether C8 or M5 supplied the transport.
+- **Measured end-to-end speedup at every tested zenith** over pure
+  256-node M5 on the same inputs and machine.
+
+Claim combined speed and accuracy across the tested zeniths only
+after M7d meets all three criteria. Commit benchmark scripts and CSVs
+with dated results. Keep temporary files and large arrays on scratch.
+Rerun `git status` and the test suite and report their results.
