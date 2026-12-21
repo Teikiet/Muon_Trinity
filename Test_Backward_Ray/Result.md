@@ -3658,3 +3658,28 @@ This one-ray pass is **not** the full-record gate.
 Regression suite on 2026-12-20 before the gate-harness checkpoint:
 `170 passed, 5 skipped, 0 failed` on `kp311`. Gate A for the full canonical
 and exact plotted-plane subsets: **NOT RUN** at this checkpoint.
+
+**Gate-A submission, 2026-12-20 17:31 MST.** CHPC Slurm array `33403197`
+was submitted using `slurm/m7a_gate.sbatch`, gate-code commit
+`46a90c6fcb7a9a0a0f8079f452263b665b943a94`, the 1 m bins, and the two
+plotted-plane records above. At the first `squeue` check, tasks `0–199` were
+pending for resources. The run writes resumable per-bin files and a shared
+failure marker under `/scratch/general/vast/u1520754/tbr/m7a_gate/`. Full
+counts, accuracy percentiles and gate A are **NOT RUN / pending** until those
+jobs finish and `scripts/m7a_gate_collect.py` verifies complete coverage.
+The submission is not a pass.
+
+A subsequent `squeue` check on 2026-12-20 showed array tasks 0 and 1 running
+on `kp276` and `kp373`, with tasks 2–199 pending for resources. The two initial
+job logs identify gate-code commit `46a90c6fcb7a9a0a0f8079f452263b665b943a94`
+and the primary atmosphere export. This is execution status, not a gate result.
+
+A later `squeue` check on 2026-12-20 showed tasks 0–10 running and
+11–199 pending for resources; the shared STOP marker was absent. The
+collector has been extended to produce the requested per-record worst-ray
+CSVs, percentile summary, and error-versus-distance/zenith figure after exact
+coverage is verified, or a failure CSV if a STOP marker is present. These
+full-record outputs are **NOT RUN / pending**.
+
+Regression suite on 2026-12-20 before this documentation checkpoint:
+`170 passed, 5 skipped, 0 failed` on `kp311`.

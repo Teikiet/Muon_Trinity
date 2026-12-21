@@ -5,7 +5,8 @@ atmosphere.  It never links against CORSIKA 8: the C++ is *read* and
 *transcribed*, and the only contact with it is running the installed
 `muon_cherenkov_3d` binary and reading text it writes.
 
-Python 3 + numpy/scipy/numba.  Nothing is compiled.
+The Python bench uses numpy/scipy/numba. The M7 standalone C8 lookup and
+reference tools also use small C++ programs; no CORSIKA framework build is needed.
 
 ```
 tbr/atmosphere.py   atmprof -> n(h) chain, refractive-index table, extinction
@@ -20,6 +21,27 @@ scripts/            dump_cpp_table.sh, dump_spline.py, plot_atmosphere.py,
 ref/                dp5_ref.cpp (standalone C++ DP5 reference) + spline50.txt
 results/            committed summaries and plots
 ```
+
+## M7 status (2026-12-20)
+
+Latest benchmark-code checkpoint at this update: `46a90c6`.
+See [M7 in Result.md](Result.md#m7--m4-cull-c8-transport-and-m5-fallback)
+for measurements, data sets, and run provenance.
+
+- **M7a — C8 transport: partial.** Six-ray DOPRI5 convergence and a
+  height-bin sample are complete. Gate-A Slurm array `33403197` has been
+  submitted; full-record accuracy and refusal counts are pending.
+- **M7b — M4 cull upgrade: not run.** Preserve M4_old while building M4_new.
+- **M7c — graded M5 nodes: partial.** The recorded-path schedule passes the
+  corrected numerical rule on both subsets. A selector usable before transport
+  and measured runtime remain open.
+- **M7d — pipeline qualification: not run.** Cull safety, strict optical-path
+  accuracy, and end-to-end speed still require full testing.
+
+After the gate array finishes, run
+`python scripts/m7a_gate_collect.py --work-dir /scratch/general/vast/u1520754/tbr/m7a_gate`.
+The collector refuses to report complete counts if a bin is missing; if a gate
+failure marker exists it writes the failure record instead.
 
 ## Running it
 
