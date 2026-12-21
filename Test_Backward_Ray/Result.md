@@ -3545,3 +3545,47 @@ The regression suite was rerun on 2026-12-20 on `kp375` after the new
 scripts were written: **168 passed, 5 skipped, 0 failed**. The new request
 also permits M7c in parallel with M7a but requires stage order and stop gates;
 this follow-up applies the conservative stage order and has not run M7c.
+
+### M7c corrected-rule scan, 2026-12-20
+
+The scan used commit `54f2d96728375561ac2618a8814839de25641a5d`,
+`scripts/m7c_graded_gate.py`, the primary model, and the records
+`random_photons_numba_with_returns.npz` and `random_photons_exact.npz`.
+It selected each record's plotted-plane subset using the M5b cut and compared
+raw optical path with the optical path recorded for that same row. All results
+below were computed on CHPC node `kp311` in job `33402910`.
+
+Both datasets were used to choose the breakpoints, so these are **in-sample**
+results, not an independent validation. The schedule is 64 nodes for reference
+path `s < 203.9782898936028 km`, 128 for
+`203.9782898936028 <= s < 493.79694699397237 km`, and 256 otherwise. The
+schedule was chosen so no lower-node candidate in either dataset exceeded
+3 cm or 1.1 times that dataset's newly measured 256-node maximum. This uses
+reference path length to select nodes; a practical predictor available before
+transport and its effect on this gate remain **NOT RUN**.
+
+| Record and subset | Rows | Answered | Fail > 3 cm | Refused | Ref-fail | 256-node max | Graded max | Mean nodes | Node-count ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Canonical plotted-plane | 103,499 | 103,499 | 0 | 0 | 0 | 0.0021820738911628723 m | 0.0021820738911628723 m | 77.60090435656383 | 0.30312853264282746 |
+| Exact plotted-plane | 98,499 | 98,499 | 0 | 0 | 0 | 0.001646480755880475 m | 0.0017406633123755455 m | 74.45972040325283 | 0.29085828282520637 |
+
+The corrected numerical rule passes for both tested subsets: zero >3 cm and
+worst error at most 1.1 times the freshly measured baseline of that subset.
+The ratio is a node-count estimate only; wall-clock cost was **NOT RUN**.
+[Gate CSV](results/M7c_graded_gate_20261220.csv). This does not establish a
+speedup or the behavior of a deployable path-length selector.
+
+**Baseline discrepancy audit.** The older saved canonical map reports a
+256-node maximum of 0.015387485327664763 m, different from the new run.
+`scripts/m7c_map_audit.py` used that map, the canonical record, and the
+historical implementation from the parent of `36a2165`. At map row 103517,
+the historical implementation reproduced the saved signed error
+`0.015387485327664763 m`; the current implementation gave
+`-2.936841337941587e-05 m` on the identical inputs. Commit `36a2165`
+changed the implementation, including the near-turning-point `_u_rise`
+calculation; the audit establishes the version dependence for this row, not
+that a particular code change alone accounts for all differences. See
+[audit CSV](results/M7c_saved_map_audit_20261220.csv).
+
+Regression suite on 2026-12-20, before the M7c checkpoint commit:
+`168 passed, 5 skipped, 0 failed` on `kp311`.
