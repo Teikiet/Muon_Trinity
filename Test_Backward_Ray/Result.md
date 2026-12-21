@@ -3617,3 +3617,44 @@ with corresponding sampled-profile summaries.
 
 Regression suite on 2026-12-20, before the reference-convergence checkpoint:
 `168 passed, 5 skipped, 0 failed` on `kp311`.
+
+### M7a height-bin study and gate harness, 2026-12-20
+
+`scripts/m7a_height_bins.py` used the six canonical rows in
+`results/M7a_convergence_level3_20261220.csv`, the unmodified standalone C8
+table, the primary profile from `scripts/m7a_export_profile.py`, and the
+converged DOPRI5 settings above. It ran on CHPC `kp311`, job `33402910`,
+using the code base `bbfddb1` plus the new script. For each upper-edge bin,
+it compared a straight continuation from C8's sphere state with a DOPRI5
+continuation from that same state to the recorded arrival plane. It reports
+both position and phase optical-path differences. These measurements isolate
+the continuation for six sampled rays, not the total C8 error.
+
+| Width | Sampled rays | C8 refusals | Continuation failures | Maximum landing difference | Maximum optical-path difference | Both < 1 mm for every sampled ray |
+|---|---:|---:|---:|---:|---:|---|
+| 100 m | 6 | 0 | 0 | 0.6924745557905324 m | 0.00010574211228231434 m | no |
+| 10 m | 6 | 0 | 0 | 0.1856520673781124 m | 0.000014680719687021337 m | no |
+| 1 m | 6 | 0 | 0 | 0.0007293188907505176 m | 0.0000000035329321690369397 m | yes |
+| 0.1 m | 6 | 0 | 0 | 0.000012868103666628688 m | 0.000000000007325695605686633 m | yes |
+
+The widest tested width that passes this sampled criterion is **1 m**. The
+[per-ray CSV](results/M7a_height_bins_20261220.csv) and
+[summary CSV](results/M7a_height_bins_summary_20261220.csv) retain all outcomes.
+Six rays cannot establish a full-domain continuation bound; the full gate must
+still be measured, and a >3 cm answered photon stops gate A.
+
+`scripts/m7a_gate_batch.py`, `slurm/m7a_gate.sbatch`, and
+`scripts/m7a_gate_collect.py` implement one upper-edge metre bin per record
+and Slurm array task, converged forward DOPRI5 plane reference, separate
+refusals/ref-failures, incremental per-bin output, and a shared STOP marker
+for any answered >3 cm result. `tests/test_m7a_gate_batch.py` checks the
+answer/refusal/reference-failure accounting. A canonical-row-41670 smoke run
+using the 3082 m bin on `kp311` in job `33402910` returned a C8 hit and
+reference hit, with landing error `0.0007094574751607724 m`, signed optical
+error `-0.00015200788038782775 m`, and straight extension
+`261.1325018747823 m`; see [smoke CSV](results/M7a_gate_smoke_20261220.csv).
+This one-ray pass is **not** the full-record gate.
+
+Regression suite on 2026-12-20 before the gate-harness checkpoint:
+`170 passed, 5 skipped, 0 failed` on `kp311`. Gate A for the full canonical
+and exact plotted-plane subsets: **NOT RUN** at this checkpoint.
