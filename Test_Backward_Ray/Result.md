@@ -3589,3 +3589,31 @@ that a particular code change alone accounts for all differences. See
 
 Regression suite on 2026-12-20, before the M7c checkpoint commit:
 `168 passed, 5 skipped, 0 failed` on `kp311`.
+
+### M7a DOPRI5 reference convergence, 2026-12-20
+
+On CHPC `kp311`, job `33402910`,
+`scripts/m7a_profile_compare.py` traced the same six selected rows from
+`random_photons_numba_with_returns.npz` using SciPy RK45 (DOPRI5) for both the
+smooth primary atmosphere and its C8-style 10 m log-linear sampling. The
+starting repository commit was `54f2d96728375561ac2618a8814839de25641a5d`;
+the profile comparison script was extended in this run to save each model's
+landing coordinates. `scripts/m7a_compare_convergence.py` compares coordinates
+for the same row and model across the two levels, rather than comparing the
+magnitudes of the profile differences.
+
+The refinement sequence `(rtol, atol, max_step_m)` was `(1e-9, 1e-8, 1000)`,
+`(1e-10, 1e-9, 100)`, `(1e-11, 1e-10, 10)`, then `(1e-12, 1e-11, 1)`.
+The [100 m vs 10 m comparison](results/M7a_convergence_compare_1_2_20261220.csv)
+failed the 0.1 mm criterion for the grid model of row 41670; its change was
+0.00014427885098568038 m. The
+[10 m vs 1 m comparison](results/M7a_convergence_compare_2_3_20261220.csv)
+passed for all six rays in both models. Its largest change was
+0.00002202581255458634 m, also row 41670 on the grid model. The selected
+reference settings are **`rtol=1e-12`, `atol=1e-11`, `max_step=1 m`**.
+This is a six-ray convergence check, not an error bound on every ray or a
+C8 gate. The per-level CSVs are `results/M7a_convergence_level{0,1,2,3}_20261220.csv`,
+with corresponding sampled-profile summaries.
+
+Regression suite on 2026-12-20, before the reference-convergence checkpoint:
+`168 passed, 5 skipped, 0 failed` on `kp311`.

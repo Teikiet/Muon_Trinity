@@ -1,0 +1,13 @@
+record_row,model,coarse_status,fine_status,landing_change_m,converged_under_0p1mm
+7633,smooth,hit,hit,1.0231840461668965e-11,True
+7633,grid,hit,hit,7.034496095708622e-07,True
+74967,smooth,hit,hit,1.7966345385328388e-08,True
+74967,grid,hit,hit,9.390869510604792e-07,True
+43567,smooth,hit,hit,1.952975624595799e-08,True
+43567,grid,hit,hit,5.911075427181814e-06,True
+94645,smooth,hit,hit,5.174019356165201e-09,True
+94645,grid,hit,hit,1.5015338662409301e-05,True
+17032,smooth,hit,hit,2.033691978340166e-12,True
+17032,grid,hit,hit,3.0254305746668322e-06,True
+41670,smooth,hit,hit,5.011967761469576e-10,True
+41670,grid,hit,hit,0.00014427885098568038,False

@@ -77,13 +77,13 @@ def main():
         y=result.y_events[0][0]
         return start+y[:3], y[6], result.nfev
     with args.rays.open('w',newline='') as f:
-        w=csv.writer(f); w.writerow(['record_row','zenith_deg','smooth_status','grid_status','landing_difference_m','optical_path_difference_m','smooth_nfev','grid_nfev'])
+        w=csv.writer(f); w.writerow(['record_row','zenith_deg','smooth_status','grid_status','landing_difference_m','optical_path_difference_m','smooth_nfev','grid_nfev','smooth_x_m','smooth_y_m','smooth_z_m','grid_x_m','grid_y_m','grid_z_m'])
         for i, row in enumerate(ids):
             a=trace(launches[i],dirs[i],starts[i],normals[i],False)
             b=trace(launches[i],dirs[i],starts[i],normals[i],True)
             if a is None or b is None:
                 w.writerow([row,zen[i], 'hit' if a else 'ref-fail','hit' if b else 'ref-fail','','','','']); continue
-            w.writerow([row,zen[i],'hit','hit',np.linalg.norm(a[0]-b[0]),b[1]-a[1],a[2],b[2]])
+            w.writerow([row,zen[i],'hit','hit',np.linalg.norm(a[0]-b[0]),b[1]-a[1],a[2],b[2],*a[0],*b[0]])
             print('row',row,'landing_difference_m',np.linalg.norm(a[0]-b[0]),flush=True)
     print('wrote',args.summary,args.rays)
 if __name__=='__main__': main()
