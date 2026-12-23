@@ -3780,3 +3780,17 @@ successful fresh DOPRI5 reference; it remained classified as refused. See the
 [refusal smoke CSV](results/M7a_gt90_dopri_refusal_smoke_20261223.csv).
 The regression suite on `kp325` on 2026-12-23 reported
 `170 passed, 5 skipped, 0 failed` before the exploratory checkpoint commit.
+
+**Fresh-reference submission, 2026-12-23.** CHPC Slurm array `33483480`
+was submitted with `slurm/m7a_gt90_reference.sbatch`, diagnostic-code commit
+`5dd2e6c34031e403fef6ba9a0a29b04fb0c9d003`, and the two branch-aware
+lookup CSVs above. The initial `squeue` check showed tasks 0–5 running and
+tasks 6–199 pending for resources. The run uses the converged DOPRI5 settings,
+per-bin resumable files under `/scratch/general/vast/u1520754/tbr/m7a_gt90/`,
+and no copy of the original gate-A STOP marker. The exploratory run is
+explicitly requested for the >90-degree cases and does not reopen gate A.
+Full fresh-reference counts are **NOT COMPLETE**. After all bins finish,
+`scripts/m7a_gt90_collect.py` checks exact row coverage before reporting them.
+
+The regression suite rerun on `kp325` on 2026-12-23 after the reference-job
+submission reported `170 passed, 5 skipped, 0 failed`.

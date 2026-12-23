@@ -24,14 +24,17 @@ results/            committed summaries and plots
 
 ## M7 status (2026-12-23)
 
-Gate-A benchmark-code checkpoint: `46a90c6`.
+Gate-A benchmark-code checkpoint: `46a90c6`. The >90-degree exploratory
+lookup and reference harness are in `5dd2e6c`.
 See [M7 in Result.md](Result.md#m7--m4-cull-c8-transport-and-m5-fallback)
 for measurements, data sets, and run provenance.
 
 - **M7a — C8 transport: gate failed.** Six-ray DOPRI5 convergence and a
   height-bin sample are complete. Gate-A array `33403197` stopped after an
   answered canonical photon exceeded the 3 cm optical-path limit. Full-record
-  accuracy and refusal counts are unavailable. See the dated M7a result.
+  accuracy and refusal counts are unavailable. The >90-degree direct lookup
+  is complete; fresh DOPRI5 comparison array `33483480` is pending. See the
+  dated M7a results.
 - **M7b — M4 cull upgrade: not run.** Preserve M4_old while building M4_new.
 - **M7c — graded M5 nodes: partial.** The recorded-path schedule passes the
   corrected numerical rule on both subsets. A selector usable before transport
