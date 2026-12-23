@@ -46,6 +46,10 @@ The gate array stopped at its first recorded failure. The collector writes the
 failure record when a stop marker is present and refuses to report complete
 counts when bins are missing.
 
+The [C8 versus M4 plot gallery](plot/m7_c8_m4/README.md) compares optical
+accuracy, coverage, and matched C++ lookup time on the original
+emission-plane record and detector-plane scan.
+
 ## Running it
 
 ```bash

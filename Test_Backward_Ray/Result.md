@@ -3794,3 +3794,117 @@ Full fresh-reference counts are **NOT COMPLETE**. After all bins finish,
 
 The regression suite rerun on `kp325` on 2026-12-23 after the reference-job
 submission reported `170 passed, 5 skipped, 0 failed`.
+
+### M7a C8 versus M4 regional comparison, 2026-12-23
+
+The two plot families have separate samples and reference states.
+`scripts/m5b_plot_map.py` and its notebook supplied the canonical
+distance/Cartesian-height axes. The input was the exact ordered list of
+103,499 indices in `M5b_table_vs_inversion_numawr.npz`, verified against
+`random_photons_numba_with_returns.npz`. The reference is the saved
+optical and geometric path and saved arrival state for each of those
+indices. The new direction and position panels use actual forward
+plane outputs. The earlier M5b panels used a radial-path projection
+and an invariant-based direction proxy.
+
+`scripts/telescope_hybrid_scan.py` supplied the original detector-plane
+reference views for the second plot family.
+`scripts/m7_c8_m4_hybrid.py` regenerated the view geometry and checked
+the emission-height indices against `Telescope_hybrid_scan.npz` for
+every view. Accuracy uses the historical M4 outputs and the same
+DOP853 sphere-to-plane continuation convention for C8. The C8 table
+does not output optical depth, so the two absorption maps retain the
+historical M4 measurements and mark the C8 panels unavailable.
+
+`scripts/m7_c8_m4_replay.py` ran the canonical case. It used the
+unchanged C8 table with 1 m observation bins and selected the edge by
+source side of the observer. M4 used the original 500-node,
+single-emission-height configuration and exact observation height.
+Each method used the same signed straight projection to the record's
+plane. The table may answer a photon from a different branch, especially
+above 90°. The accuracy figures include such answers and separate
+lookup refusals.
+
+The warm-runtime curves use `c8_standalone/map_lookup.cpp`. Both
+methods enter compiled C++ and perform the same straight projection.
+The compiler was GCC 8.5.0 with `-O3 -std=c++17 -fPIC -shared` on
+CHPC node `kp325`, Intel Xeon E5-2680 v4, Slurm job `33483443`.
+Each measurement used one thread and repeated the lookup 96 times
+after a warm-up. Workers processed independent height bins or views.
+The timer excludes Python dispatch, table construction, I/O, and any
+backward root search. M4 receives the sight angle or branch selected
+by the original benchmark. The hybrid timing uses stored-height
+M4 queries only, excluding between-height correction and the DOP853
+continuation that supplies the accuracy figures.
+
+For the canonical build, `scripts/m7_c8_m4_stencil.py` materializes
+the original nodes that the 4-point interpolation reads and preserves
+the full coordinates for the timed search. A 90-query comparison across
+the three M4 branches returned identical original lookup values.
+A 351-ray end-to-end smoke comparison with the full M4 build also
+returned identical predictions and statuses. This optimization affects
+benchmark preparation outside the timed lookup.
+
+The [plot gallery](plot/m7_c8_m4/README.md) gives the panels and
+corresponding cell tables. The all-answered optical rule is
+`|δL_opt| ≤ 0.03 m` per ray. The detector-plane routing map also requires
+the historical aperture hit label to agree. These are diagnostic maps
+against the original plot references. The independent fresh-DOPRI5
+Gate A verdict above governs route qualification.
+
+The replay began at repository commit `15a8496e8aae4d84e9e53ae34eda58c2b89d53fa`
+using the benchmark sources added in this checkpoint. On 2026-12-23 the
+SHA-256 values were `184a83764929ae8fe3201fcdb51004713ba1394edede2725746c08cb2e75db53`
+for the canonical record,
+`efa83b91a2e8b2f7b6cbb469ee8d14c1d30e6da2a926a877810c4751bcb3a4e2`
+for its M4 map archive, and
+`b8f1cc53c1284ec7f814d87ae9f98e00b841846b9292982d7d66a2a1099d3a82`
+for the detector-plane archive. The benchmark and plotting commands
+are bundled in `slurm/m7_c8_m4_maps.sbatch`.
+
+The canonical native M4 audit checked 918 completed rows against the
+original Python lookup. The maximum native discrepancy was
+3.15e-9 m for geometric path and 3.18e-9 m for optical path.
+Across all canonical rows its raw optical path agreed with the
+historical M4 archive to 3.56e-9 m, with no validity changes. C8 used
+the 10 m sampling of the bench primary profile. M4 used its original
+smooth-profile setup.
+
+| Sample | Method | Answered | Refused | Optical error >3 cm | Worst optical error | Warm paired median |
+|---|---|---:|---:|---:|---:|---:|
+| Canonical, 103,499 photons | C8 | 100,989 | 2,510 | 4,153 | 5.539 m | 0.450 µs |
+| Canonical, 103,499 photons | M4 | 103,499 | 0 | 1,871 | 3.281 m | 0.397 µs |
+| Detector-plane scan, 43,198 rays | C8 | 40,359 | 2,839 | 19 | 0.145 m | 0.474 µs |
+| Detector-plane scan, 43,198 rays | M4 | 33,737 | 9,461 | 99 | 0.247 m | 0.351 µs |
+
+The canonical counts use the full record selection. The original
+Cartesian plotting window contains 99,888 of those rows. Among the
+65,115 source-above-observer photons with sight zenith below 85°,
+C8 answered all within 3 cm and M4 exceeded 3 cm on 1,871. M4 still
+had lower error on 42,324 of those paired rows. From 85° to below 89°,
+both answered all 12,651 source-above-observer photons within 3 cm.
+C8 exceeded 3 cm on 40 of its answers from 89° through 90° and on
+4,113 of its answers on the source-above-observer returning branch.
+For the longest continuation C8's bin sphere was over 308 km from
+the plane along the straight projection. These returning-ray errors
+include the effect of that projection, so the numbers measure the
+tested route through the plane.
+
+On the detector-plane grid, C8 had lower paired maximum optical
+error in 178 of 190 comparable cells from 0° to below 10°. Overall,
+C8 alone cleared the optical and aperture checks in 802 tested
+cells, and M4 alone cleared them in 133. M4 had lower absolute
+optical error on 28,796 of 33,361 shared answers. The median paired
+C8/M4 runtime ratios were 1.137 on the canonical sample and 1.353
+on the detector-plane sample. No cell with paired timing had a
+median ratio below one in either sample. These timings cover the
+specified lookup and common projection.
+
+See the [method totals](results/M7_C8_M4_map_summary.csv),
+[refusal counts](results/M7_C8_M4_map_status.csv),
+[canonical regions](results/M7_C8_M4_canonical_regions.csv), and
+[detector-plane regions](results/M7_C8_M4_hybrid_regions.csv).
+Raw replays are at
+`/scratch/general/vast/u1520754/tbr/m7_c8_m4_20261223/`.
+The regression suite run on CHPC on 2026-12-23 reported
+170 passed, 5 skipped, and zero failures.

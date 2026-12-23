@@ -1,0 +1,7 @@
+zenith_lo,zenith_hi,cells,paired_optical_cells,c8_lower_optical_cells,paired_runtime_cells,c8_faster_cells,only_c8_clears,only_m4_clears
+0,10,240,190,178,100,0,74,0
+10,30,494,380,64,200,0,100,0
+30,45,375,285,94,150,0,75,0
+45,85,1025,779,62,410,0,205,0
+85,90,1250,950,1,500,0,240,0
+90,101,1473,1165,0,543,0,108,133

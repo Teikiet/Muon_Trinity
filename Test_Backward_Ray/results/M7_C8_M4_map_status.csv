@@ -1,0 +1,11 @@
+dataset,method,status,reason,count
+canonical,C8,0,answered,100989
+canonical,C8,5,upgoing,5
+canonical,C8,8,grazing,2505
+canonical,M4,0,answered,103499
+hybrid,C8,0,answered,40359
+hybrid,C8,5,upgoing,1643
+hybrid,C8,6,beyond critical,420
+hybrid,C8,8,grazing,776
+hybrid,M4,0,answered,33737
+hybrid,M4,23,M4 lookup unavailable,9461
