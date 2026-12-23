@@ -21,24 +21,33 @@ The historical `plot/m7_c8_m4` maps are the M4 lookup with known arrival angle.
 | [production_best_method.png](production_best_method.png) | Best method per cell (clears gate and fastest) |
 | [production_by_zenith.png](production_by_zenith.png) | Per-zenith error, runtime and fallback share |
 
-## Three-panel heatmap comparisons
+## Three-panel heatmap comparisons (canonical emission-plane axes)
 
-Same three-panel layout as `plot/m7_c8_m4/canonical_impact_m.png` (method A |
-method B | paired ratio) on the production detector-plane photons (telescope
-pointing zenith vs emission altitude). M4 is the production launch-only M4 at
-800 nodes; C8 is the 1 m-export straight production route; M5 is the 256-node
-route. Cells show the maximum absolute error over each method's own answers;
-the ratio uses photons answered by both and ratio < 1 favors the first-named
-method. Gray cells have no answer (M4 refusals are routed to M5). Arrival time
-error is the group optical-path error divided by c (ns), not runtime; the
-runtime maps are above. `_zoom` versions restrict the x-axis to 85–101°.
+Same layout, axes and decoration as `plot/m7_c8_m4/canonical_impact_m.png`,
+reusing `m5b_plot_map._namespace()` and `m7_c8_m4_maps.compare/image`:
+x = horizontal distance `x = (R_E + h) sin(phi)` (km, log, 1–2000) and
+y = Cartesian vertical height `z - R_E = (R_E + h) cos(phi) - R_E` (km, log,
+1–130), with the ground/top arcs, the detector marker at 2.944 km and the
+zenith dash lines (30, 60, 80, 85, 88, 89, 90, 91, 92, 95, 100°). Panels are
+method A | method B | A/B ratio; cells show the mean absolute error over each
+method's own answers (canonical reduction), and the ratio uses photons answered
+by both, with ratio < 1 favoring the first-named method. Gray cells have no
+answer. Photons outside x 1–2000 km or z 1–130 km are not binned, following the
+canonical convention. The production photons are the 43,198 detector-plane rays
+with the detector at (0, 0, R_E + 2944 m); M4 is the launch-only 800-node
+production route, C8 the 1 m-export straight production route, M5 the 256-node
+route. Direction error is in µrad (as in the canonical direction map); arrival
+time error is the group optical-path error divided by c (ns), not runtime.
 
-| Comparison | Impact position error (m) | Arrival direction error (deg) | Optical-path error (m) | Arrival time error (ns) |
+| Comparison | Impact position error (m) | Arrival direction error (µrad) | Optical-path error (m) | Arrival time error (ns) |
 |---|---|---|---|---|
-| M5 vs M4 | [full](production_M5_vs_M4_impact_m.png), [zoom](production_M5_vs_M4_impact_m_zoom.png) | [full](production_M5_vs_M4_direction_deg.png), [zoom](production_M5_vs_M4_direction_deg_zoom.png) | [full](production_M5_vs_M4_optical_m.png), [zoom](production_M5_vs_M4_optical_m_zoom.png) | [full](production_M5_vs_M4_time_ns.png), [zoom](production_M5_vs_M4_time_ns_zoom.png) |
-| M4 vs C8 | [full](production_M4_vs_C8_impact_m.png), [zoom](production_M4_vs_C8_impact_m_zoom.png) | [full](production_M4_vs_C8_direction_deg.png), [zoom](production_M4_vs_C8_direction_deg_zoom.png) | [full](production_M4_vs_C8_optical_m.png), [zoom](production_M4_vs_C8_optical_m_zoom.png) | [full](production_M4_vs_C8_time_ns.png), [zoom](production_M4_vs_C8_time_ns_zoom.png) |
+| M5 vs M4 | [Impact](M5_vs_M4_impact_m.png) | [Direction](M5_vs_M4_direction_urad.png) | [Optical](M5_vs_M4_optical_m.png) | [Time](M5_vs_M4_time_ns.png) |
+| M4 vs C8 | [Impact](M4_vs_C8_impact_m.png) | [Direction](M4_vs_C8_direction_urad.png) | [Optical](M4_vs_C8_optical_m.png) | [Time](M4_vs_C8_time_ns.png) |
 
-In the M5/M4 ratio panel, 1,991 cells favor M5 and 1,779 favor M4 (median ratio
-0.78); in the M4/C8 ratio panel, 3,581 cells favor M4 and 149 favor C8 (median
-ratio 0.008). The optical-path and arrival-time error panels differ only by the
-constant c; both mark the 3 cm gate (0.03 m / 0.1001 ns).
+In the M5/M4 paired cells the median ratios are 0.037 (impact), 0.00069
+(direction), 0.097 (optical) and 0.097 (time): M5 is better in 513/553/390/390
+of 590 cells and M4 in 77/37/200/200. In the M4/C8 paired cells the median
+ratios are 0.19 (impact), 1.0 (direction), 0.021 (optical) and 0.021 (time):
+M4 is better in 423/424/531/531 of 583 cells and C8 in 160/159/52/52. The
+optical and time panels differ only by the constant c; the 3 cm gate is marked
+on the optical panel.

@@ -48,7 +48,9 @@ def cell_index(x, y, xe, ye):
 
 
 def compare(dataset, error, status, runtime, cells, xe, ye, metrics, reduce_error, plot_dir,
-            result_dir, decorate, aperture=None):
+            result_dir, decorate, aperture=None, labels=None,
+            ratio_note="ratio <1 favors C8", make_extra=True,
+            prefix="M4 lookup with known arrival angle · "):
     dims = (len(ye)-1, len(xe)-1)
     answered = status == 0
     if aperture is None:
@@ -119,18 +121,23 @@ def compare(dataset, error, status, runtime, cells, xe, ye, metrics, reduce_erro
         if metric in ("absorption_pp", "tau_relative"):
             note += " · C8 ray table supplies no optical depth"
         image(plot_dir/f"{dataset}_{metric}.png", all_maps[i], xe, ye, decorate, title, note,
-              ratio=True, gate=.03 if metric=="optical_m" else None)
-    image(plot_dir/f"{dataset}_runtime.png", times, xe, ye, decorate, "Warm C++ runtime (µs per ray)",
-          "Paired scalar lookup + straight plane projection · table builds excluded", ratio=True)
-    image(plot_dir/f"{dataset}_coverage.png", coverage, xe, ye, decorate, "Photon coverage",
-          "Fraction of tested photons answered in each cell", fraction=True)
-    image(plot_dir/f"{dataset}_routing.png", routing[None], xe, ye, decorate, "Strict optical-path coverage by region",
-          "A method clears a cell only if it answers every row and every error is ≤3 cm", categorical=True)
+              ratio=True, gate=.03 if metric=="optical_m" else None, labels=labels,
+              ratio_note=ratio_note, prefix=prefix)
+    if make_extra:
+        image(plot_dir/f"{dataset}_runtime.png", times, xe, ye, decorate, "Warm C++ runtime (µs per ray)",
+              "Paired scalar lookup + straight plane projection · table builds excluded", ratio=True,
+              prefix=prefix)
+        image(plot_dir/f"{dataset}_coverage.png", coverage, xe, ye, decorate, "Photon coverage",
+              "Fraction of tested photons answered in each cell", fraction=True, prefix=prefix)
+        image(plot_dir/f"{dataset}_routing.png", routing[None], xe, ye, decorate, "Strict optical-path coverage by region",
+              "A method clears a cell only if it answers every row and every error is ≤3 cm",
+              categorical=True, prefix=prefix)
     return rows, valid, timed
 
 
 def image(path, data, xe, ye, decorate, title, note, ratio=False, fraction=False,
-          gate=None, categorical=False):
+          gate=None, categorical=False, labels=None, ratio_note="ratio <1 favors C8",
+          prefix="M4 lookup with known arrival angle · "):
     hybrid = path.name.startswith("hybrid_")
     n = data.shape[0]
     layout = (n, 2) if hybrid else (1, n)
@@ -138,9 +145,9 @@ def image(path, data, xe, ye, decorate, title, note, ratio=False, fraction=False
                              figsize=(11.4, 3.2*n) if hybrid else (14, 4.3),
                              layout="constrained")
     if ratio:
-        note += " · ratio <1 favors C8"
-    fig.suptitle(f"M4 lookup with known arrival angle · {title}\n{note}", fontsize=12)
-    labels = ["C8", "M4", "C8 / M4" if ratio else "Both"]
+        note += f" · {ratio_note}"
+    fig.suptitle(f"{prefix}{title}\n{note}", fontsize=12)
+    labels = labels or ["C8", "M4", "C8 / M4" if ratio else "Both"]
     finite = data[:2][np.isfinite(data[:2]) & (data[:2]>0)]
     lo = max(1e-14, float(np.min(finite, initial=1)), float(np.max(finite, initial=0))*1e-9)
     hi = max(lo*10, float(np.max(finite, initial=0)))
