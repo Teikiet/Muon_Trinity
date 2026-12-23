@@ -1,0 +1,2 @@
+comparison,photons,answered_10m,answered_1m,both_answered,status_changes,over_3cm_10m,over_3cm_1m,wrong_10m,wrong_1m,max_dimpact_m,max_doptical_m,median_dimpact_m,median_doptical_m,max_ddirection_deg
+c8_10m_vs_c8_1m,43198,40359,40359,40359,0,3110,3111,3624,3624,0.01265084193300936,0.003991514910012484,4.137055172229913e-05,4.1777457226999104e-07,5.22100625595784e-06

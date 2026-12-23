@@ -41,14 +41,26 @@ for measurements, data sets, and run provenance.
   and measured runtime remain open.
 - **M7d — pipeline qualification: not run.** Cull safety, strict optical-path
   accuracy, and end-to-end speed still require full testing.
+- **M7 production comparison (2026-12-23).** C8, launch-only M4 (500 and 800
+  nodes, solving the arrival angle) and M5 on the 43,198 detector-plane rays,
+  scored against the converged reference with a 240-ray forward-DOPRI5
+  cross-check. Both C8 and M4 received only emission position, direction,
+  wavelength and exact detector geometry. M4 800 answered 31,713 rays with no
+  wrong crossings and no optical error above 3 cm; C8's straight production
+  route was wrong on returning rays and near the horizon (3,624 wrong
+  crossings), while its certified continuation recovered the historical 19
+  answers above 3 cm. Complete-route mean times were 2.38 ms (C8), 9.46 ms
+  (M4 800) and 36.36 ms (M5), with 26.6% of photons routed to M5 by M4. See the
+  dated Result.md section and the [production gallery](plot/m7_production/README.md).
 
 The gate array stopped at its first recorded failure. The collector writes the
 failure record when a stop marker is present and refuses to report complete
 counts when bins are missing.
 
-The [C8 versus M4 plot gallery](plot/m7_c8_m4/README.md) compares optical
-accuracy, coverage, and matched C++ lookup time on the original
-emission-plane record and detector-plane scan.
+The [C8 versus M4 lookup with known arrival angle gallery](plot/m7_c8_m4/README.md)
+retains the historical comparison (M4 was given the sight angle or selected
+branch there; it is not the launch-only production comparison). The production
+comparison is in [plot/m7_production](plot/m7_production/README.md).
 
 ## Running it
 

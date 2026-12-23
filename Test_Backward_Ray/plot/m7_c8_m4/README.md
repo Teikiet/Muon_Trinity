@@ -1,4 +1,12 @@
-# C8 vs M4 comparison maps
+# C8 vs M4 lookup with known arrival angle
+
+**These maps are the historical "M4 lookup with known arrival angle" result.**
+M4 was given the recorded sight angle or selected branch in the timed lookup;
+it is not a full C8 versus M4 production comparison. The launch-only comparison
+(C8, M4 solving the arrival angle at 500 and 800 nodes, and M5, all scored
+against the converged reference) is in
+[`plot/m7_production`](../m7_production/README.md) and
+[`Result.md`](../../Result.md).
 
 The emission-plane maps use the same canonical record and cells as
 `m5b_plot_map.py`. The detector-plane maps use the original zenith, emission

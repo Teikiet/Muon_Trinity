@@ -1,4 +1,8 @@
-"""Plot matched M7 accuracy, coverage, and warm C++ timing by region."""
+"""Plot the historical M4 lookup with known arrival angle against C8.
+
+M4 was given the recorded sight angle/branch in this comparison; it is not the
+launch-only production comparison (see scripts/m7_production_plots.py).
+"""
 import argparse
 import csv
 from pathlib import Path
@@ -135,7 +139,7 @@ def image(path, data, xe, ye, decorate, title, note, ratio=False, fraction=False
                              layout="constrained")
     if ratio:
         note += " · ratio <1 favors C8"
-    fig.suptitle(f"{title}\n{note}", fontsize=12)
+    fig.suptitle(f"M4 lookup with known arrival angle · {title}\n{note}", fontsize=12)
     labels = ["C8", "M4", "C8 / M4" if ratio else "Both"]
     finite = data[:2][np.isfinite(data[:2]) & (data[:2]>0)]
     lo = max(1e-14, float(np.min(finite, initial=1)), float(np.max(finite, initial=0))*1e-9)

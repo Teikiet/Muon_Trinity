@@ -3908,3 +3908,146 @@ Raw replays are at
 `/scratch/general/vast/u1520754/tbr/m7_c8_m4_20261223/`.
 The regression suite run on CHPC on 2026-12-23 reported
 170 passed, 5 skipped, and zero failures.
+
+### M7 production comparison: C8, launch-only M4 (500/800 nodes), and M5 — 2026-12-23
+
+**Scope.** This is the launch-only transport comparison. C8 and M4 receive only
+the emission position, unit direction, wavelength and the exact detector
+geometry (plane centre, normal, basis and 15 m aperture at 2944 m). M4 solves
+the arrival angle from the ray invariant and selects the branch itself; it is
+not the historical "M4 lookup with known arrival angle" result, which is
+retained and relabelled in `plot/m7_c8_m4` and below. M5 is the 256-node
+`forward_to_plane` transport with extinction. The timed production route is the
+compiled straight sphere-to-plane projection with M5 fallback; the certified
+DOP853 sphere-to-plane continuation is the accuracy diagnostic. Gate A remains
+failed; M7b and M7d remain open; no production routing recommendation is made
+beyond the measured regional evidence.
+
+**Inputs and provenance.** 43,198 detector-plane rays regenerated in 200 small
+CHPC tasks (job `33483863`); row IDs are the `Telescope_hybrid_scan.npz` archive
+indices (SHA-256 `b8f1cc53c1284ec7f814d87ae9f98e00b841846b9292982d7d66a2a1099d3a82`),
+and the union of the shards covers rows 0–43,197 exactly once. The reference is
+the converged backward DOP853 target already carried by the archive (position,
+arrival direction, path, group optical path, optical depth, aperture outcome,
+recorded branch); the replay check gives 43,198/43,198 reference-hit matches
+and a maximum M5-versus-archive difference of 2.76e-7 m in impact, 9.19e-7 ns in
+time and 4.93e-13 in relative optical depth. Code base: `b9dc8f9` plus the new
+production scripts, C++ route, DOPRI5 reference and tests in this checkpoint.
+Setup job `33483862` (kp377, GCC 8.5.0) built `m4_route.so`, `dp5_plane_ref`,
+the 1 m and 10 m C8 profiles and the C8 table caches. Bench array `33484235`
+(200 shards) and collect job `33484236` (kp380) produced the totals. The first
+bench submission `33484069` was cancelled after a selector radial guard was
+found to reject valid near-horizon direct crossings; the guard was removed and
+a regression test added before the reported run. Per-photon results with row
+IDs are on scratch at `/scratch/general/vast/u1520754/tbr/m7_prod/bench/`; only
+totals and plots are committed.
+
+**Atmosphere and detector height.** M4, M5 and the reference use the smooth
+primary model. C8 uses the same smooth primary exported at 1 m (120,000 nodes)
+to C8's uniform grid. The 10 m versus 1 m convergence on all 43,198 rays gave
+no status changes, 3,110 versus 3,111 answers above 3 cm, maximum changes of
+1.27 cm in impact and 3.99 mm in optical path, and median changes of 4.1e-5 m
+and 4.2e-7 m. Both methods use the exact 2944 m detector level; no height
+binning is used.
+
+**M4 configuration.** Production stored heights (10 upper + 8 lower) at 500 and
+800 angular nodes, with the between-height correction implemented in C++ and
+checked against the Python lookup (maximum difference 2.6e-9 m on stored rows
+and 1.7e-7 m on between-height rows over a validation grid). The selector
+enumerates direct, returning, rising-from-below and below-returning candidates
+from the invariant, checks forward path order against the table's own turn and
+ground path lengths, rejects straight continuations whose curvature sagitta
+exceeds 1 cm, and routes near-turn/edge, parallel, behind-plane, no-crossing
+and table-gap cases to M5.
+
+**Totals, all 43,198 photons** (answered counts exclude fallback; `complete`
+includes M5 fallback; optical error is group optical path; wrong crossing is
+impact > 1 m):
+
+| Method | Answered | Refused | Wrong crossings | Aperture disagreements | >3 cm | Median optical (m) | Max optical (m) | Median impact (m) | Max impact (m) | Median kernel | Median / mean complete | Fallback share |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| C8 straight | 40,359 | 2,839 | 3,624 | 3,440 | 3,111 | 3.60e-5 | 15.66 | 4.29e-4 | 2258 | 560 ns | 25.4 µs / 2.38 ms | 6.57% |
+| C8 certified | 40,359 | 2,839 | 0 | 421 | 19 | 3.35e-5 | 0.145 | 1.42e-4 | 0.022 | 3.22 ms | 3.22 ms / 5.77 ms | — |
+| M4 500 straight | 31,713 | 11,485 | 101 | 46 | 99 | 1.85e-6 | 0.247 | 1.06e-4 | 14.15 | 5.29 µs | 31.3 µs / 47.5 µs | 26.59% |
+| M4 800 straight | 31,713 | 11,485 | 0 | 40 | 0 | 3.13e-7 | 0.0138 | 2.80e-5 | 0.93 | 5.28 µs | 30.8 µs / 46.4 µs | 26.59% |
+| M5 256-node | 43,198 | 0 | 0 | 0 | 0 | 1.53e-7 | 0.00256 | 6.64e-7 | 0.00256 | 30.75 ms | 30.75 ms / 36.36 ms | 0% |
+| C8 complete | 43,198 | 0 | 3,624 | 3,440 | 3,111 | 3.05e-5 | 15.66 | 3.34e-4 | 2258 | 565 ns | 25.4 µs / 2.38 ms | 6.57% |
+| M4 500 complete | 43,198 | 0 | 101 | 46 | 99 | 9.96e-7 | 0.247 | 1.82e-5 | 14.15 | 9.97 µs | 37.4 µs / 9.46 ms | 26.59% |
+| M4 800 complete | 43,198 | 0 | 0 | 40 | 0 | 2.86e-7 | 0.0138 | 7.33e-6 | 0.93 | 9.67 µs | 36.9 µs / 9.46 ms | 26.59% |
+
+The `M4 500/800` median complete times in this table are route-only (no
+fallback); the `complete` rows include the 256-node M5 fallback for every
+refused or ambiguous photon. Mean complete-route speedups over pure 256-node M5
+on the same photons are 15.3× for C8 complete and 3.84× for both M4 complete
+routes; the C8 complete route is faster but carries its 3,624 wrong crossings
+on returning rays. The compiled kernel median is 0.56 µs for C8 and 5.28 µs for
+M4 800 (5.27 µs on stored-height rows and 9.79 µs on between-height rows); the
+Python-harness dispatch adds about 25 µs per answered photon.
+
+**Refusals.** C8: 1,643 upgoing, 809 grazing, 387 beyond-critical. M4 800:
+table 8,075 (the production table gaps `(2900, 2944)` and `(2944, 3500)` plus
+branch coverage), curvature-budget 1,836, turn-ground-top 971,
+no-sphere-crossing 575, near-turn-edge 28. M4 500 differs only by 34 versus 28
+near-turn-edge refusals. M5 refused none. The 1,088 below-returning rays and
+the 432 cells where neither table clears are routed to M5.
+
+**By geometry.** Returning rays (3,621): C8 straight answers 3,480 with 3,480
+wrong crossings, 3,101 above 3 cm and 2,304 aperture disagreements (maximum
+15.7 m); C8 certified has 9 above 3 cm (maximum 0.145 m) and 400 near-rim
+aperture disagreements; M4 800 answers 1,843 with 0 above 3 cm, 0 wrong
+crossings and maximum 2.4e-7 m; M5 answers all 3,621. Direct rays (29,421): C8
+straight has 144 wrong crossings, 10 above 3 cm and 1,054 aperture
+disagreements; C8 certified has 0 wrong crossings and 10 above 3 cm; M4 500 has
+99 above 3 cm, 101 wrong crossings and maximum 0.247 m; M4 800 has 0 above
+3 cm, 0 wrong crossings and 39 aperture disagreements (maximum 0.0138 m). Down
+(rising-from-below) rays (9,068): C8 has 82 aperture disagreements (maximum
+0.008 m); M4 800 has 1 (maximum 9.2e-5 m). Below-returning (1,088): neither C8
+nor M4 answers; M5 supplies all. By zenith bin: in 90–101° C8 straight has
+3,102 above 3 cm and 3,552 wrong crossings, C8 certified 10 and 0, M4 800 0 and
+0 (1 aperture disagreement), M5 0 and 0; in 85–90° C8 complete has 9 above
+3 cm, 72 wrong crossings and 982 aperture disagreements, M4 800 has none; in
+0–10° M4 500 has 99 above 3 cm and 101 wrong crossings while M4 800 has none.
+Aperture disagreements concentrate on the near-rim offsets: C8 certified has
+221 at +14.99 m and 200 at −15.01 m (0 at the centre); M4 800 has 0 at
++14.99 m, 40 at −15.01 m and 0 at the centre; M5 has none. The reference
+offsets are 0.01 m from the 15 m rim, so sub-centimetre errors flip them.
+
+**Cell map.** Of 4,857 reachable cells, C8 complete clears 4,218, M4 500
+complete 4,827, M4 800 complete 4,843 and M5 4,857. The fastest clearing method
+per cell is C8 in 3,600 cells, M4 800 in 671, M5 in 432 and M4 500 in 154. The
+[production plot gallery](plot/m7_production/README.md) shows the error,
+coverage, runtime, fallback and best-method maps, and per-zenith curves.
+
+**Forward-DOPRI5 cross-check.** 240 stratified rays (including 9 with more than
+one observation-sphere crossing) were traced with the converged forward
+DOPRI5 reference (`rtol=1e-12`, `atol=1e-11`, 1 m maximum step). All 240 hit;
+there were no reference refusals. DOPRI5 versus the backward reference: maximum
+impact difference 5.73e-5 m, optical 9.81e-6 m, direction 5.69e-8 deg, sight
+zenith 5.70e-8 deg, zero aperture mismatches. Against DOPRI5, C8 straight had
+15/151 above 3 cm (maximum 11.78 m, impact 1,875 m), C8 certified 0/151
+(maximum 0.81 mm), M4 500 1/109 (0.244 m), M4 800 0/109 (0.0138 m) and M5
+0/240 (2.53 mm). See
+[summary](results/M7_production_dopri_summary.csv); the per-ray rows with row
+IDs are on scratch at
+`/scratch/general/vast/u1520754/tbr/m7_prod/M7_production_dopri.csv`.
+
+**Tests.** The regression suite on CHPC reported **180 passed, 5 skipped,
+0 failed** in the collect job, including 10 new tests for the profile export,
+C++ versus Python lookup, branch/rim labels, the wrong-crossing and near-turn
+fixtures, near-rim hits and misses, the near-horizon direct fix, and the DOPRI5
+plane reference.
+
+**Artifacts.** [Totals](results/M7_production_summary.csv),
+[paired comparisons](results/M7_production_paired.csv),
+[regions](results/M7_production_regions.csv),
+[cells](results/M7_production_cells.csv),
+[refusals](results/M7_production_refusals.csv),
+[C8 10 m/1 m convergence](results/M7_production_convergence.csv) and
+[replay check](results/M7_production_replay.csv).
+
+**Relabelled historical result.** The earlier M7a C8-versus-M4 maps are the
+"M4 lookup with known arrival angle" result: M4 was given the recorded sight
+angle or selected branch there, and those maps are not a full C8-versus-M4
+production comparison. Their numbers are unchanged; the plot titles and
+[gallery README](plot/m7_c8_m4/README.md) now say so and point to the production
+gallery.
