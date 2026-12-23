@@ -22,15 +22,16 @@ ref/                dp5_ref.cpp (standalone C++ DP5 reference) + spline50.txt
 results/            committed summaries and plots
 ```
 
-## M7 status (2026-12-20)
+## M7 status (2026-12-23)
 
-Latest benchmark-code checkpoint at this update: `46a90c6`.
+Gate-A benchmark-code checkpoint: `46a90c6`.
 See [M7 in Result.md](Result.md#m7--m4-cull-c8-transport-and-m5-fallback)
 for measurements, data sets, and run provenance.
 
-- **M7a — C8 transport: partial.** Six-ray DOPRI5 convergence and a
-  height-bin sample are complete. Gate-A Slurm array `33403197` has been
-  submitted; full-record accuracy and refusal counts are pending.
+- **M7a — C8 transport: gate failed.** Six-ray DOPRI5 convergence and a
+  height-bin sample are complete. Gate-A array `33403197` stopped after an
+  answered canonical photon exceeded the 3 cm optical-path limit. Full-record
+  accuracy and refusal counts are unavailable. See the dated M7a result.
 - **M7b — M4 cull upgrade: not run.** Preserve M4_old while building M4_new.
 - **M7c — graded M5 nodes: partial.** The recorded-path schedule passes the
   corrected numerical rule on both subsets. A selector usable before transport
@@ -38,10 +39,9 @@ for measurements, data sets, and run provenance.
 - **M7d — pipeline qualification: not run.** Cull safety, strict optical-path
   accuracy, and end-to-end speed still require full testing.
 
-After the gate array finishes, run
-`python scripts/m7a_gate_collect.py --work-dir /scratch/general/vast/u1520754/tbr/m7a_gate`.
-The collector refuses to report complete counts if a bin is missing; if a gate
-failure marker exists it writes the failure record instead.
+The gate array stopped at its first recorded failure. The collector writes the
+failure record when a stop marker is present and refuses to report complete
+counts when bins are missing.
 
 ## Running it
 

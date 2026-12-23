@@ -1,0 +1,3 @@
+record,bin_files,processed,pass,fail,refused,ref_fail,refusal_reasons,worst_abs_optical_m
+canonical,14,2485,2121,1,363,0,route-sight-zenith:363,0.03561439981785952
+exact,0,0,0,0,0,0,,

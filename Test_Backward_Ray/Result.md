@@ -3683,3 +3683,42 @@ full-record outputs are **NOT RUN / pending**.
 
 Regression suite on 2026-12-20 before this documentation checkpoint:
 `170 passed, 5 skipped, 0 failed` on `kp311`.
+
+### M7a gate A stopped — 2026-12-23 review
+
+**Gate A FAILED.** Review of CHPC array `33403197` on 2026-12-23 found its
+shared STOP marker. The job used gate-code commit
+`46a90c6fcb7a9a0a0f8079f452263b665b943a94`,
+`scripts/m7a_gate_batch.py`, the 1 m upper-edge bins, and the primary-model
+DOPRI5 reference described above. The
+[recorded failure](results/M7a_gate_failure_20261220.csv) is canonical
+`random_photons_numba_with_returns.npz` row 29457. C8 and the reference both
+answered; the signed optical-path difference was `-0.03561439981785952 m`,
+above the strict 0.03 m limit. The landing difference was
+`0.007247211999527637 m`; the straight continuation from the bin sphere was
+`815.2418976158706 m`.
+
+Reading the canonical record on 2026-12-23 gives this row an observation
+height of `3.0016265149005528 km`, emission height of `3.0184859358319702 km`,
+sight zenith of `89.97692106562455 deg`, azimuth of `105.19130790455218 deg`,
+and recorded path length of `13.084911379010965 km`. It is not marked as an
+added returning sample. One observed failure is insufficient to determine a
+failure cluster. Whether the error comes from the C8 table, the atmosphere
+resampling, the sphere-to-plane continuation, or reference error has **not**
+been established.
+
+`scripts/m7a_partial_summary.py`, run on 2026-12-23 against the array's
+scratch CSVs, generated [the partial accounting](results/M7a_gate_partial_20261223.csv).
+Of 2,485 processed canonical rows in 14 partial bin files, 2,121 passed,
+one failed, 363 were refused by the sight-zenith routing rule, and zero were
+reference failures. These are **partial, stop-conditioned counts**, not the
+result for the 103,499-row canonical subset. The exact subset has no output
+rows because the stop marker prevented those jobs from running. The array's
+Slurm `COMPLETED` statuses do not indicate a gate pass: tasks that encountered
+the marker exited normally without completing their bins. No M7b or M7d work
+has been started after the gate failure.
+
+Slurm accounting on 2026-12-23 lists all 200 array tasks as `COMPLETED`;
+the per-bin logs and STOP marker establish that completion includes early
+exits after the gate failure. The regression suite rerun on `kp325` on
+2026-12-23 reported `170 passed, 5 skipped, 0 failed`.

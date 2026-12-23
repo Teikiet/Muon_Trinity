@@ -1,0 +1,2 @@
+record,record_row,bin_altitude_m,c8_status,reference_status,outcome,landing_error_m,optical_error_m,extension_m
+canonical,29457,3002,hit,hit,fail,0.007247211999527637,-0.03561439981785952,815.2418976158706
