@@ -1,0 +1,2 @@
+record_row,bin_altitude_m,c8_status,reference_status,outcome,reference_vs_record_position_m,optical_error_m
+48059,3070.0,hit,hit,pass,9.314630852910735e-10,3.413555589304451e-05

@@ -1,0 +1,7 @@
+record,geometry,photons,c8_hits,c8_refusal_reasons,plane_hits,plane_refusal_reasons,scored,optical_over_3cm,max_optical_error_m
+random_photons_numba_with_returns.npz,all,19697,17195,grazing:2501;upgoing:1,4999,backward:12196,4999,4113,5.538664093473926
+random_photons_numba_with_returns.npz,source-above-observer,5001,4995,grazing:5;upgoing:1,4995,,4995,4113,5.538664093473926
+random_photons_numba_with_returns.npz,source-below-observer,14696,12200,grazing:2496,4,backward:12196,4,0,0.0011317616736050695
+random_photons_exact.npz,all,14697,12200,grazing:2496;upgoing:1,4,backward:12196,4,0,0.0011317617172608152
+random_photons_exact.npz,source-above-observer,1,0,upgoing:1,0,,0,0,
+random_photons_exact.npz,source-below-observer,14696,12200,grazing:2496,4,backward:12196,4,0,0.0011317617172608152

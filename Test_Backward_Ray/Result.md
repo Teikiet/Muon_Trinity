@@ -3722,3 +3722,61 @@ Slurm accounting on 2026-12-23 lists all 200 array tasks as `COMPLETED`;
 the per-bin logs and STOP marker establish that completion includes early
 exits after the gate failure. The regression suite rerun on `kp325` on
 2026-12-23 reported `170 passed, 5 skipped, 0 failed`.
+
+### M7a greater-than-90-degree exploratory lookup — 2026-12-23
+
+At the user's request, `scripts/m7a_gt90_diagnostic.py` bypassed the M7
+pre-routing refusal for sight zeniths above 90 degrees and directly queried
+the unchanged standalone C8 table. This is an exploratory diagnostic, not a
+reopening or pass of the failed gate A. The run used code base `b897b43` plus
+the new diagnostic script, the primary-atmosphere 10 m grid from
+`scripts/m7a_export_profile.py`, the 1 m observation-height bins, and the
+plotted-plane rows of `random_photons_numba_with_returns.npz` and
+`random_photons_exact.npz`. It ran on CHPC `kp325`, job `33483443`, with
+GCC 8.5.0 `-O3 -std=c++17` for the C8 driver and six worker processes.
+For sources below the observer it used the lower bin sphere, and for sources
+above it used the upper bin sphere, followed by straight continuation to the
+recorded observation plane. It did not alter the gate-A STOP marker.
+
+| Record | >90° rows | C8 hits | C8 grazing refusals | C8 upgoing refusals | Plane continuations | Saved-record optical differences >3 cm |
+|---|---:|---:|---:|---:|---:|---:|
+| Canonical plotted-plane | 19,697 | 17,194 | 2,499 | 4 | 17,194 | 4,113 |
+| Exact plotted-plane | 14,697 | 12,199 | 2,494 | 4 | 12,199 | 0 |
+
+The optical-path differences in this table compare against the saved
+backward-traced records, **not newly computed forward DOPRI5 references**;
+they are not a strict gate-A result. In the canonical subset, all 4,113
+>3 cm differences occurred among the 5,001 source-above-observer geometries;
+the maximum among the scored canonical rows was `5.538664093473926 m`.
+The source-below-observer group had 14,696 rows, 12,199 C8 hits, and no
+saved-record optical differences above 3 cm; its maximum was
+`0.0025062108325073496 m`. The exact subset's maximum among answered rows was
+also `0.0025062108325073496 m`. These records are conditioned on detector
+arrival and do not measure realistic cull efficiency or hit rates. See the
+[summary](results/M7a_gt90_summary_20261223.csv),
+[canonical rows](results/M7a_gt90_canonical_20261223.csv), and
+[exact rows](results/M7a_gt90_exact_20261223.csv).
+
+The earlier upper-edge-only exploratory run is retained in the files with
+`_upper_20261223` in their names. Its rising, source-below-observer rays were
+mostly assigned a sphere beyond their plane, so 12,196 continuations in each
+record would have required a backward continuation. The branch-aware results
+above supersede that geometry check; the two sets of counts must not be added.
+
+`scripts/m7a_gt90_reference.py` and `slurm/m7a_gt90_reference.sbatch` provide
+an independent follow-up using the converged forward DOPRI5 settings for all
+selected rows, including C8 refusals. A one-row smoke test on canonical row
+48059 returned a C8 hit and reference hit with signed optical difference
+`3.413555589304451e-05 m`; see
+[smoke CSV](results/M7a_gt90_dopri_smoke_20261223.csv). For that follow-up,
+the lookup's predicted optical path is reconstructed from the saved-record
+optical path plus the diagnostic's stored difference. The fresh DOPRI5 result
+compares optical paths; the field named `reference_vs_record_position_m`
+checks the reference plane point against the recorded point and is not the C8
+landing error. Until its per-bin outputs are complete, the fresh DOPRI5
+comparison is **NOT COMPLETE**, and no new gate-A claim follows.
+A second smoke test, canonical row 31234, had a C8 `grazing` refusal and a
+successful fresh DOPRI5 reference; it remained classified as refused. See the
+[refusal smoke CSV](results/M7a_gt90_dopri_refusal_smoke_20261223.csv).
+The regression suite on `kp325` on 2026-12-23 reported
+`170 passed, 5 skipped, 0 failed` before the exploratory checkpoint commit.
